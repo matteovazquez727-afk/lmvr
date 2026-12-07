@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#070812">
+<title>Lengua Master VR</title>
+<style>
+  @font-face { font-family: 'Bungee'; src: url('vendor/fonts/bungee-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+  @font-face { font-family: 'Nunito'; src: url('vendor/fonts/nunito-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+  @font-face { font-family: 'Nunito'; src: url('vendor/fonts/nunito-latin-900-normal.woff2') format('woff2'); font-weight: 800 900; font-style: normal; font-display: block; }
+  @font-face { font-family: 'Lora'; src: url('vendor/fonts/lora-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: block; }
+  @font-face { font-family: 'Lora'; src: url('vendor/fonts/lora-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+  @font-face { font-family: 'Lora'; src: url('vendor/fonts/lora-latin-500-italic.woff2') format('woff2'); font-weight: 500; font-style: italic; font-display: block; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #070812; color: #fff; overflow: hidden; font-family: 'Nunito', system-ui, sans-serif; }
+  #lienzo { position: fixed; inset: 0; display: block; touch-action: none; cursor: crosshair; }
+  #lienzo.girado { inset: auto; top: 0; left: 0; transform-origin: 0 0; transform: translateX(100vw) rotate(90deg); }
+  body.sin-portada #lienzo { position: static; }
+  #portada { position: fixed; inset: 0; display: grid; place-items: center; z-index: 2;
+    background: radial-gradient(ellipse at 50% 0%, rgba(124,156,255,0.28), rgba(13,17,48,0.78) 45%, rgba(7,8,18,0.92) 100%); }
+  body.sin-portada #portada { display: none; }
+  .caja { text-align: center; padding: 24px; max-width: 760px; }
+  .logo { font-family: 'Bungee', sans-serif; font-weight: 400; font-size: clamp(48px, 11vw, 112px); line-height: 0.95; margin: 0;
+    background: linear-gradient(180deg, #ffffff 0%, #ffd84a 52%, #ff6a3d 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 6px 0 rgba(26,15,46,0.9)) drop-shadow(0 0 28px rgba(255,216,74,0.25)); }
+  .vr { font-family: 'Bungee', sans-serif; color: #7c9cff; font-size: clamp(22px, 4vw, 34px); letter-spacing: 0.3em; margin-top: 6px; }
+  .sub { font-weight: 900; letter-spacing: 0.08em; color: #c9d2ff; margin: 14px 0 26px; font-size: clamp(15px, 2.6vw, 21px); }
+  .sub.fecha { margin-top: -18px; color: #ffd84a; letter-spacing: 0.04em; }
+  #botones { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  button { font-family: 'Bungee', sans-serif; font-size: clamp(20px, 3.6vw, 30px); border: 4px solid #fff; border-radius: 22px; padding: 16px 34px; cursor: pointer; min-width: 300px; }
+  #btnVR { background: #ffd84a; color: #0d1130; box-shadow: 0 0 34px rgba(255,216,74,0.45); }
+  #btnPantalla { background: #151b45; color: #fff; border-color: #7c9cff; }
+  button:hover { transform: scale(1.04); }
+  #estadoVR { color: #ffb4c6; font-weight: 800; min-height: 1.2em; margin: 4px 0 0; }
+  .instr { list-style: none; padding: 0; margin: 26px auto 0; color: #e8ecff; font-weight: 700; font-size: clamp(15px, 2.4vw, 19px); line-height: 1.7; }
+  .instr b { color: #ffd84a; }
+  #carga { font-weight: 900; color: #7c9cff; letter-spacing: 0.1em; }
+  #aviso { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3; background: rgba(13,17,48,0.95); border: 3px solid #ff3d6e;
+    border-radius: 16px; padding: 10px 20px; text-align: center; font-weight: 800; }
+  #aviso button { min-width: 0; font-size: 18px; padding: 8px 18px; background: #ffd84a; color: #0d1130; }
+  .sub:empty { display: none; }
+  #portada { overflow-y: auto; align-items: safe center; }
+  .logo { font-size: clamp(34px, min(11vw, 15vh), 112px); }
+  .vr { font-size: clamp(16px, min(4vw, 5vh), 34px); }
+  #candado:not([hidden]) ~ .instr { display: none; }
+  @media (max-height: 520px) { /* celular de lado: todo más compacto para que quepa */
+    .caja { padding: 10px 24px; }
+    .sub { margin: 8px 0 12px; }
+    .sub.fecha { margin-top: -8px; }
+    #botones { gap: 8px; }
+    button { font-size: 20px; padding: 6px 24px; border-width: 3px; }
+    .instr { margin-top: 10px; line-height: 1.35; }
+    #candado { gap: 8px !important; margin-top: 10px !important; }
+    #clave { font-size: 22px !important; padding: 6px 12px !important; }
+    #errorClave { min-height: 1em; }
+  }
+  #candado { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 22px; }
+  #candado .pide { margin: 0; font-weight: 900; color: #c9d2ff; font-size: clamp(16px, 2.8vw, 22px); }
+  #clave { font-family: 'Nunito', system-ui, sans-serif; font-weight: 900; font-size: clamp(22px, 4vw, 32px); text-align: center; letter-spacing: 0.06em;
+    width: min(86vw, 420px); box-sizing: border-box; padding: 14px 16px; border-radius: 18px; border: 4px solid #7c9cff; background: #0d1130; color: #fff; outline: none; }
+  #clave:focus { border-color: #ffd84a; }
+  #btnClave { background: #ffd84a; color: #0d1130; }
+  #btnClave:disabled { opacity: 0.6; cursor: default; transform: none; }
+  .recordar { color: #c9d2ff; font-weight: 700; font-size: clamp(14px, 2.2vw, 17px); display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .recordar input { width: 22px; height: 22px; }
+  #errorClave { color: #ffb4c6; font-weight: 800; min-height: 1.2em; margin: 0; }
+  #olvidar { background: none; border: none; box-shadow: none; color: #8f9bd6; font: 700 14px 'Nunito', system-ui, sans-serif; text-decoration: underline;
+    min-width: 0; padding: 6px; margin-top: 12px; }
+</style>
+</head>
+<body>
+  <div id="portada">
+    <div class="caja">
+      <h1 class="logo">LENGUA<br>MASTER</h1>
+      <div class="vr">VR</div>
+      <div class="sub"></div>
+      <div class="sub fecha"></div>
+      <div id="candado" hidden>
+        <p class="pide">Escribe la clave para entrar</p>
+        <input id="clave" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64" aria-label="Clave" placeholder="clave">
+        <button id="btnClave">ENTRAR</button>
+        <label class="recordar"><input id="recordar" type="checkbox" checked> Recordar la clave en este dispositivo</label>
+        <p id="errorClave"></p>
+      </div>
+      <div id="carga">CARGANDO…</div>
+      <div id="botones" hidden>
+        <button id="btnVR" hidden>ENTRAR A VR</button>
+        <button id="btnPantalla">JUGAR EN PANTALLA</button>
+        <p id="estadoVR"></p>
+      </div>
+      <ul class="instr">
+        <li>Apunta y aprieta el <b>gatillo</b> (o haz clic) para disparar.</li>
+        <li>Dispárale a la cápsula con la <b>respuesta correcta</b>.</li>
+        <li>Derriba las <b>faltas</b> de ortografía antes de que te alcancen.</li>
+        <li id="pistaCel" hidden>En celular: ponlo <b>de lado</b> y <b>toca</b> la respuesta.</li>
+      </ul>
+      <button id="olvidar" hidden>Quitar la clave guardada en este dispositivo</button>
+    </div>
+  </div>
+  <div id="aviso" hidden></div>
+  <script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const ALMACEN = 'lmvrLlave';
+  const TIPOS = { glb: 'model/gltf-binary', jpg: 'image/jpeg', png: 'image/png' };
+  const BASE = new URL('.', location.href).href;
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const texto64 = (u8) => { let s = ''; for (const b of u8) s += String.fromCharCode(b); return btoa(s); };
+  const normalizar = (s) => String(s).normalize('NFKC').toLowerCase().replace(/[\s\-_.·]/g, '');
+  const error = (t) => { $('errorClave').textContent = t || ''; };
+  const aviso = (t) => { const a = $('aviso'); a.textContent = t; a.hidden = !t; };
+  const guardada = () => { try { return localStorage.getItem(ALMACEN); } catch (e) { return null; } };
+  let meta = null, llave = null, indice = null, indiceCifrado = null;
+
+  async function descifrar(ruta, datos) {
+    const u8 = new Uint8Array(datos);
+    return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(0, 12), additionalData: new TextEncoder().encode(ruta) }, llave, u8.subarray(12));
+  }
+  async function bajar(nombre) {
+    const r = await fetch('d/' + nombre);
+    if (!r.ok) throw new Error('descarga ' + r.status);
+    return r.arrayBuffer();
+  }
+  const leer = async (ruta) => descifrar(ruta, await bajar(indice.archivos[ruta]));
+  // Lo que usa el juego en lugar de fetch para sus archivos (devuelve un Response ya descifrado)
+  async function traer(u) {
+    const abs = new URL(typeof u === 'string' ? u : (u.url || u.href || String(u)), location.href).href.split(/[?#]/)[0];
+    const ruta = abs.startsWith(BASE) ? decodeURIComponent(abs.slice(BASE.length)) : '';
+    if (!indice.archivos[ruta]) return new Response(null, { status: 404 });
+    try { return new Response(await leer(ruta), { status: 200 }); } catch (e) { return new Response(null, { status: 502 }); }
+  }
+  async function derivar(clave) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(clave), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(meta.sal), iterations: meta.it }, base, 256));
+  }
+  // ¿Abre esta llave? (descifra el índice; si la clave no es, el descifrado falla)
+  async function abrirCon(bits) {
+    if (!indiceCifrado) indiceCifrado = await bajar(meta.indice);
+    try {
+      llave = await crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['decrypt']);
+      indice = JSON.parse(new TextDecoder().decode(await descifrar('indice', indiceCifrado)));
+      return true;
+    } catch (e) { llave = null; indice = null; return false; }
+  }
+  async function iniciar() {
+    const carga = $('carga');
+    $('candado').hidden = true; carga.hidden = false;
+    try {
+      const subs = document.querySelectorAll('#portada .sub');
+      (indice.portada || []).forEach((t, i) => { if (subs[i]) subs[i].textContent = t; });
+      if (guardada()) $('olvidar').hidden = false;
+      const rutas = Object.keys(indice.archivos).filter((r) => r.startsWith('assets/'));
+      let hechos = 0;
+      const avance = () => { carga.textContent = 'ABRIENDO… ' + Math.round((++hechos / (rutas.length + 1)) * 100) + ' %'; };
+      const modelos = {};
+      const [codigo] = await Promise.all([
+        leer('juego.js').then((b) => { avance(); return b; }),
+        ...rutas.map(async (r) => {
+          const b = await leer(r);
+          modelos[r.slice(7)] = URL.createObjectURL(new Blob([b], { type: TIPOS[r.split('.').pop()] || 'application/octet-stream' }));
+          avance();
+        }),
+      ]);
+      window.LM_MODELOS = modelos;
+      window.LM_TRAER = traer;
+      carga.textContent = 'CARGANDO…';
+      await import(URL.createObjectURL(new Blob([codigo], { type: 'text/javascript' })));
+    } catch (e) {
+      carga.textContent = '';
+      aviso('No se pudo abrir el juego. Revisa el internet y recarga la página.');
+      throw e;
+    }
+  }
+  async function enviar() {
+    const clave = normalizar($('clave').value);
+    if (!clave || $('btnClave').disabled) return;
+    $('btnClave').disabled = true; $('btnClave').textContent = 'COMPROBANDO…'; error('');
+    try {
+      const bits = await derivar(clave);
+      if (await abrirCon(bits)) {
+        if ($('recordar').checked) { try { localStorage.setItem(ALMACEN, texto64(bits)); } catch (e) { /* sin almacenamiento */ } }
+        return iniciar();
+      }
+      error('Clave incorrecta.');
+    } catch (e) { error('No se pudo comprobar la clave. Revisa el internet.'); }
+    $('btnClave').disabled = false; $('btnClave').textContent = 'ENTRAR';
+  }
+
+  $('olvidar').onclick = () => { try { localStorage.removeItem(ALMACEN); } catch (e) { /* nada */ } location.reload(); };
+  $('btnClave').onclick = enviar;
+  $('clave').addEventListener('keydown', (e) => { if (e.key === 'Enter') enviar(); });
+  if (!globalThis.crypto || !crypto.subtle) { $('carga').textContent = ''; aviso('Este navegador no puede abrir el juego con clave (abre el enlace con https).'); return; }
+  try {
+    meta = await (await fetch('llave.json', { cache: 'no-cache' })).json();
+    const g = guardada();
+    if (g && await abrirCon(bytes(g))) return iniciar();
+    if (g) { try { localStorage.removeItem(ALMACEN); } catch (e) { /* nada */ } } // la clave cambió
+  } catch (e) { $('carga').textContent = ''; aviso('No se pudo conectar. Revisa el internet y recarga la página.'); return; }
+  $('carga').hidden = true; $('candado').hidden = false;
+})();
+</script>
+</body>
+</html>
