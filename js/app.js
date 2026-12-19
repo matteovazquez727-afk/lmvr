@@ -1,15 +1,15 @@
 // NEXO · programa principal: realidad mixta con Jarvis (solo manos)
 import * as THREE from 'three';
-import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=6';
-import { audio } from './audio.js?v=6';
-import { voz } from './voz.js?v=6';
-import { camara } from './camara.js?v=6';
-import { Cuarto } from './cuarto.js?v=6';
-import { Mano } from './manos.js?v=6';
-import { musica } from './musica.js?v=6';
-import * as IA from './ia.js?v=6';
-import * as H from './hud.js?v=6';
-import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=6';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=7';
+import { audio } from './audio.js?v=7';
+import { voz } from './voz.js?v=7';
+import { camara } from './camara.js?v=7';
+import { Cuarto } from './cuarto.js?v=7';
+import { Mano } from './manos.js?v=7';
+import { musica } from './musica.js?v=7';
+import * as IA from './ia.js?v=7';
+import * as H from './hud.js?v=7';
+import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=7';
 
 const PARAM = new URLSearchParams(location.search);
 const DEMO = PARAM.has('demo');
@@ -832,7 +832,7 @@ scene.add(pSeg.grupo); pSeg.visible = false;
 
 function iniciarSeguimiento(caja, D, f) {
   if (!seg.worker) {
-    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=6', import.meta.url)); } catch (e) { return; }
+    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=7', import.meta.url)); } catch (e) { return; }
     seg.worker.onmessage = alSeguidor;
     seg.worker.onerror = () => { seg.ocupado = false; };
   }

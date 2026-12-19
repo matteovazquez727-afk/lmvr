@@ -1,5 +1,5 @@
 // NEXO · audio: efectos del HUD, cadena de voz de Jarvis y frases pregrabadas
-import { esperar } from './util.js?v=6';
+import { esperar } from './util.js?v=7';
 
 export const audio = {
   ctx: null,

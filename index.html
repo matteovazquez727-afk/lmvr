@@ -24,9 +24,11 @@
   #capa2d { position: fixed; inset: 0; z-index: 4; pointer-events: none; display: none; }
   body.en-2d #capa2d { display: block; }
   body.en-2d #portada, body.en-xr #portada { display: none; }
-  #ytCaja { position: fixed; right: 8px; bottom: 8px; width: 356px; height: 200px; z-index: 0; opacity: 0.01; pointer-events: none; }
-  body.en-2d #ytCaja { z-index: 5; opacity: 0.9; width: 178px; height: 100px; pointer-events: auto; left: 8px; right: auto; bottom: 60px; }
-  #ytCaja iframe { width: 356px; height: 200px; border: 0; transform-origin: 0 0; }
+  /* YouTube no arranca videos con anuncios (casi toda la música oficial) en un reproductor transparente o diminuto:
+     el reproductor va opaco y de tamaño normal, pero fuera de la pantalla (en el visor no se ve de todos modos) */
+  #ytCaja { position: fixed; left: -4000px; top: 0; width: 356px; height: 200px; z-index: 0; pointer-events: none; }
+  body.en-2d #ytCaja { left: 8px; top: auto; bottom: 60px; z-index: 5; pointer-events: auto; }
+  #ytCaja iframe { width: 356px; height: 200px; border: 0; }
   body.en-2d #ytCaja iframe { transform: scale(0.5); }
   #barra2d { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: none; gap: 8px; padding: 8px; justify-content: center; background: linear-gradient(transparent, rgba(2,10,22,0.85)); }
   body.en-2d #barra2d { display: flex; }
@@ -207,6 +209,6 @@
   </div>
 </main>
 <div id="subPortada" hidden></div>
-<script type="module" src="js/app.js?v=6"></script>
+<script type="module" src="js/app.js?v=7"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // NEXO · música: YouTube (búsqueda con Claude) y radio por internet (gratis) como respaldo.
-import { estado, guardar, normal } from './util.js?v=6';
+import { estado, guardar, normal } from './util.js?v=7';
 
 const RADIO = ['de1', 'de2', 'fi1', 'nl1', 'at1'];
 
@@ -84,8 +84,9 @@ export const musica = {
       const alBloqueo = () => fin('bloqueado'); // el navegador no dejó sonar sin un gesto
       this.errorYT = null;
       this._evYT = { alEstado, alError, alBloqueo };
-      if (!this.yt) {
-        const div = document.getElementById('yt');
+      // un reproductor nuevo por video: si se reusa con loadVideoById, la música oficial se queda atorada sin empezar
+      {
+        const div = this._nuevoReproductor();
         this.yt = new YT.Player(div, {
           width: 320, height: 180, videoId: id,
           host: 'https://www.youtube.com',
@@ -97,14 +98,19 @@ export const musica = {
             onAutoplayBlocked: () => this._evYT?.alBloqueo?.(),
           },
         });
-      } else {
-        this.yt.setVolume(this._vol());
-        this.yt.loadVideoById(id);
       }
-      setTimeout(() => fin(false), 8000);
+      setTimeout(() => fin(false), 10000);
     });
   },
   _evYT: null,
+  _nuevoReproductor() {
+    try { this.yt?.destroy?.(); } catch (e) { /* nada */ }
+    this.yt = null;
+    const caja = document.getElementById('ytCaja');
+    caja.textContent = '';
+    const div = document.createElement('div'); div.id = 'yt'; caja.appendChild(div);
+    return div;
+  },
 
   _vol() { return Math.round((this.bajado ? 0.28 : 1) * estado.volMusica); },
 
@@ -226,7 +232,7 @@ export const musica = {
     this.modo = 'parado'; this.titulo = ''; this.avisar();
     if (r === true) return { ok: true };
     const COD = { 2: 'enlace inválido', 5: 'el reproductor del navegador falló', 100: 'video no encontrado', 101: 'el dueño no deja verlo fuera de YouTube', 150: 'el dueño no deja verlo fuera de YouTube', 153: 'YouTube rechazó la página (sin referer)' };
-    return { ok: false, motivo: r === 'bloqueado' ? 'el navegador bloqueó el sonido automático' : this.errorYT != null ? 'error ' + this.errorYT + ': ' + (COD[this.errorYT] || 'desconocido') : 'no empezó a sonar en 8 s' };
+    return { ok: false, motivo: r === 'bloqueado' ? 'el navegador bloqueó el sonido automático' : this.errorYT != null ? 'error ' + this.errorYT + ': ' + (COD[this.errorYT] || 'desconocido') : 'no empezó a sonar en 10 s' };
   },
   async probarRadio() {
     const lista = await this._buscarRadio('tag=pop');
