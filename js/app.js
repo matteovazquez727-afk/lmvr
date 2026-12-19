@@ -1,14 +1,15 @@
 // NEXO · programa principal: realidad mixta con Jarvis (solo manos)
 import * as THREE from 'three';
-import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=5';
-import { audio } from './audio.js?v=5';
-import { voz } from './voz.js?v=5';
-import { camara } from './camara.js?v=5';
-import { Cuarto } from './cuarto.js?v=5';
-import { Mano } from './manos.js?v=5';
-import { musica } from './musica.js?v=5';
-import * as IA from './ia.js?v=5';
-import * as H from './hud.js?v=5';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=6';
+import { audio } from './audio.js?v=6';
+import { voz } from './voz.js?v=6';
+import { camara } from './camara.js?v=6';
+import { Cuarto } from './cuarto.js?v=6';
+import { Mano } from './manos.js?v=6';
+import { musica } from './musica.js?v=6';
+import * as IA from './ia.js?v=6';
+import * as H from './hud.js?v=6';
+import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=6';
 
 const PARAM = new URLSearchParams(location.search);
 const DEMO = PARAM.has('demo');
@@ -22,7 +23,14 @@ export const CLIPS = [
   ['si1', '¿Sí, señor?'], ['si2', 'Le escucho.'], ['si3', 'Dígame, señor.'],
   ['an1', 'Analizando.'], ['an2', 'Un momento, señor.'], ['an3', 'Escaneando.'],
   ['nover', 'No logro verlo, señor. Acérquelo a mi campo de visión.'], ['sinclave', 'Necesito su clave de la consola para eso, señor.'],
-  ['error', 'Hubo un problema con mis servidores, señor.'], ['sinred', 'Perdí la conexión con mis servidores, señor.'],
+  ['error', 'Algo falló, señor. Le dejé el detalle escrito.'], ['sinred', 'No pude conectarme con Claude, señor. Revise el internet del visor.'],
+  ['e_credito', 'Su cuenta de Claude no tiene saldo, señor. Agregue créditos en la Console.'], ['e_clave', 'La clave de Claude no es válida, señor. Cópiela otra vez en la portada.'],
+  ['e_permiso', 'Su cuenta de Claude no tiene permiso para eso, señor.'], ['e_modelo', 'Ese modelo de Claude no está disponible en su cuenta, señor.'],
+  ['e_limite', 'Llegó al límite de peticiones, señor. Deme unos segundos.'], ['e_saturado', 'Los servidores de Claude están saturados, señor. Intente en un momento.'],
+  ['e_servidor', 'Los servidores de Claude fallaron, señor. Intente otra vez.'], ['e_foto', 'No pude enviar la foto, señor. Intente otra vez.'],
+  ['e_incompleta', 'La respuesta llegó incompleta, señor. Intente otra vez.'],
+  ['m_saldo', 'Sin saldo de Claude no puedo buscar en YouTube, señor. Puse radio.'], ['m_busqueda', 'La búsqueda en internet está apagada en su Console, señor. Puse radio.'],
+  ['m_toque', 'Pellizque cualquier cosa para que suene la música, señor.'], ['m_nada', 'No pude poner música, señor. Le dejé el motivo escrito.'],
   ['buscando', 'Buscando su música.'], ['musica', 'Reproduciendo, señor.'], ['radio', 'Sintonizando la radio.'], ['pausa', 'Música en espera, señor.'],
   ['nomusica', 'No encontré esa canción, señor.'], ['hecho', 'Hecho, señor.'], ['adios', 'Apagando sistemas. Hasta pronto, señor.'],
   ['calibrar', 'Modo de calibración. Pellizque algo y ajuste el círculo.'], ['archivo', 'Abriendo el archivo.'], ['hudon', 'Paneles en pantalla.'],
@@ -77,23 +85,19 @@ const idRespaldo = () => (estado.modelo === 'listo' ? IA.MODELOS_IA.rapido : IA.
 const avisoReintento = (err, ms) => subtitulo('sistema', ms ? 'Reintentando… ' + err.message : 'Probando con el otro modelo… ' + err.message, 3);
 
 // Jarvis dice la causa real del error (y la deja escrita) en vez de un aviso genérico
-const FRASES_ERROR = {
-  credito: 'Su cuenta de Claude no tiene saldo, señor. Agregue créditos en la Console.',
-  clave: 'La clave de Claude no es válida, señor. Cópiela otra vez en la portada.',
-  permiso: 'Su clave no tiene permiso para eso, señor.',
-  modelo: 'Ese modelo de Claude no está disponible en su cuenta, señor.',
-  limite: 'Llegó al límite de peticiones por minuto, señor. Deme unos segundos.',
-  saturado: 'Los servidores de Claude están saturados, señor. Intente en un momento.',
-  servidor: 'Los servidores de Claude fallaron, señor. Intente otra vez.',
-  foto: 'No pude leer la foto, señor. Intente otra vez.',
-};
-function decirError(e) {
-  const msg = e?.message || String(e);
-  app.errorIA = true; app.ultimoError = { msg, tipo: e?.tipo || 'otro', t: Date.now() };
-  subtitulo('sistema', msg, 9);
-  if (e?.tipo === 'red') { frase('sinred'); return; }
-  const f = FRASES_ERROR[e?.tipo];
-  if (f && voz.hablaLista) voz.decir(f, { interrumpir: true }); else frase('error');
+// Cada causa tiene su frase grabada (suena aunque la voz neuronal no esté descargada) y el subtítulo
+// se queda con el detalle exacto: la frase ya no lo tapa con un «problema con los servidores» genérico.
+const CLIP_ERROR = { credito: 'e_credito', clave: 'e_clave', permiso: 'e_permiso', modelo: 'e_modelo', limite: 'e_limite', saturado: 'e_saturado',
+  servidor: 'e_servidor', foto: 'e_foto', incompleta: 'e_incompleta', red: 'sinred' };
+function decirError(e, { callado = false } = {}) {
+  const msg = e?.message || String(e), tipo = e?.tipo || 'otro';
+  app.errorIA = true; app.ultimoError = { msg, tipo, t: Date.now() };
+  if (!callado) { const n = CLIP_ERROR[tipo] || 'error'; voz.decir(TEXTO_CLIP[n], { clip: n, interrumpir: true, sinSub: true }); }
+  subtitulo('sistema', msg, 10);
+}
+// lo que falla dentro del visor (modelo 3D, voz, guardar) no es culpa de Claude: se avisa aparte y la ficha sigue lista
+function enVisor(fn, aviso) {
+  try { return fn(); } catch (e) { console.warn(aviso, e); if (aviso) subtitulo('sistema', aviso + ' (' + (e?.message || e) + ')', 6); return null; }
 }
 const alUso = (u) => { app.uso.tokens += (u.entrada || 0) + (u.salida || 0); };
 const adelanteHoriz = () => _v3.set(adelante.x, 0, adelante.z).normalize();
@@ -211,7 +215,7 @@ function datosEnergia() {
   };
 }
 function datosMusica() {
-  const est = { buscando: 'BUSCANDO…', sonando: musica.fuente === 'radio' ? 'RADIO EN VIVO' : 'REPRODUCIENDO', pausa: 'EN PAUSA', error: 'SIN RESULTADO', parado: '' }[musica.modo] || '';
+  const est = { buscando: 'BUSCANDO…', sonando: musica.fuente === 'radio' ? 'RADIO EN VIVO' : 'REPRODUCIENDO', pausa: 'EN PAUSA', bloqueado: 'PELLIZQUE PARA ESCUCHAR', error: 'NO SONÓ', parado: '' }[musica.modo] || '';
   return { estado: est + (musica.modo === 'sonando' || musica.modo === 'pausa' ? ' · VOL ' + estado.volMusica : ''), titulo: musica.titulo, modo: musica.modo };
 }
 function datosDock() {
@@ -433,25 +437,28 @@ async function correrAnalisis(f, cap, extra) {
   audio.sonido('escaneo');
   frase(['an1', 'an2', 'an3'][app.kClip++ % 3]);
   app.uso.consultas++;
+  let texto;
   try {
-    const texto = await IA.analizar({
+    texto = await IA.analizar({
       clave: estado.clave, modelo: idModelo(), respaldo: idRespaldo(), onReintento: avisoReintento, nombre: estado.nombre, img64: cap?.img64, modo: extra.modo, mano: extra.mano,
       etiquetaLocal: f.etiquetaLocal, etiquetaCuarto: f.etiquetaCuarto, dist: f.dist, medida: extra.medida,
-      onTexto: (t) => { f.datos = IA.leerFicha(t); f.sucio = true; }, onUso: alUso,
+      onTexto: (t) => { try { f.datos = IA.leerFicha(t); f.sucio = true; } catch (e) { /* llega a medias */ } }, onUso: alUso,
     });
     f.datos = IA.leerFicha(texto, true);
-    if (!f.datos.nombre) throw new Error('La respuesta llegó incompleta. Intente otra vez.');
-    f.estado = 'listo'; f.sucio = true; app.errorIA = false; app.ultimoError = null;
-    audio.sonido('listo');
-    voz.decir(f.datos.voz || f.datos.nombre);
-    if (f.datos.modelo) mostrarModelo(f.datos.modelo, f);
-    if (f.modo === 'encuadre') ajustarSeguimiento(f);
-    archivar(f);
-    app.ultimaFicha = f;
+    if (!f.datos.nombre) throw new IA.ErrorIA('La respuesta de Claude llegó vacía. Intente otra vez.', 'incompleta');
   } catch (e) {
     f.fallar(e.message); audio.sonido('error');
     decirError(e);
+    return;
   }
+  // Claude ya respondió bien: de aquí en adelante, si algo falla es del visor y la ficha se queda lista
+  f.estado = 'listo'; f.sucio = true; app.errorIA = false; app.ultimoError = null;
+  audio.sonido('listo');
+  enVisor(() => voz.decir(f.datos.voz || f.datos.nombre));
+  if (f.datos.modelo) enVisor(() => mostrarModelo(f.datos.modelo, f), 'No pude armar el modelo 3D');
+  if (f.modo === 'encuadre') enVisor(() => ajustarSeguimiento(f), 'No pude ajustar el recuadro');
+  enVisor(() => archivar(f), 'No pude guardar en el archivo');
+  app.ultimaFicha = f;
 }
 
 function analizarPorVoz() {
@@ -825,7 +832,7 @@ scene.add(pSeg.grupo); pSeg.visible = false;
 
 function iniciarSeguimiento(caja, D, f) {
   if (!seg.worker) {
-    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=5', import.meta.url)); } catch (e) { return; }
+    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=6', import.meta.url)); } catch (e) { return; }
     seg.worker.onmessage = alSeguidor;
     seg.worker.onerror = () => { seg.ocupado = false; };
   }
@@ -1338,29 +1345,42 @@ const MOTIVO_YT = {
   limite: 'llegó al límite de peticiones', saturado: 'Claude está saturado', servidor: 'fallaron los servidores de Claude', red: 'no hay internet',
   modelo: 'el modelo no está disponible', vacio: 'no encontré el video', yt: 'YouTube no quiso reproducirlo aquí', otro: 'falló la búsqueda',
 };
+const decirClip = (n) => voz.decir(TEXTO_CLIP[n], { clip: n, interrumpir: true, sinSub: true });
 async function pedirMusica(q) {
   frase('buscando');
   const bonito = q.charAt(0).toUpperCase() + q.slice(1);
   subtitulo('sistema', 'Buscando: ' + bonito);
   const r = await musica.pedir(q);
+  const err = r.avisoErr, yt = err ? 'YouTube: ' + (err.message || MOTIVO_YT[err.tipo] || MOTIVO_YT.otro) : '';
+  // una falla de la cuenta de Claude se deja anotada en la portada aunque la radio sí suene
+  if (err && CLIP_ERROR[err.tipo] && err.tipo !== 'vacio') app.ultimoError = { msg: err.message, tipo: err.tipo, t: Date.now() };
   if (r.ok && !r.radio) {
     // al terminar la frase, el subtítulo deja el nombre de la canción
     Promise.resolve(frase('musica')).then(() => subtitulo(estado.nombre, 'Reproduciendo: ' + musica.titulo, 5));
   } else if (r.ok) {
-    const motivo = r.avisoErr ? MOTIVO_YT[r.avisoErr.tipo] || MOTIVO_YT.otro : '';
-    const dicho = (motivo ? 'No pude con YouTube: ' + motivo + '. ' : '') + (r.generica ? 'No hallé radio de ' + bonito + ', puse una estación popular, señor.' : 'Puse radio, señor.');
-    if (voz.hablaLista) voz.decir(dicho); else frase('radio');
-    subtitulo('sistema', (r.avisoErr ? 'YouTube: ' + r.avisoErr.message + ' · ' : '') + musica.titulo, 9);
+    decirClip(err?.tipo === 'credito' ? 'm_saldo' : err?.tipo === 'permiso' ? 'm_busqueda' : 'radio');
+    subtitulo('sistema', (yt ? yt + ' · ' : '') + (r.generica ? 'No hallé radio de ' + bonito + '; puse una estación popular: ' : 'Sonando: ') + musica.titulo, 11);
+  } else if (r.bloqueado) {
+    decirClip('m_toque');
+    subtitulo('sistema', 'El visor pide un gesto para dejar sonar la música: pellizque cualquier cosa (en pantalla, un clic).' + (yt ? ' · ' + yt : ''), 12);
   } else {
-    if (r.avisoErr && ['credito', 'clave', 'permiso', 'limite', 'red'].includes(r.avisoErr.tipo)) decirError(r.avisoErr); else frase('nomusica');
-    if (r.error) subtitulo('sistema', r.error, 7);
+    decirClip('m_nada');
+    const txt = 'No sonó la música. ' + (yt || 'YouTube: no encontré el video.') + ' · Radio: ' + (r.motivoRadio || 'sin estaciones') + '.';
+    subtitulo('sistema', txt, 12);
+    app.ultimoError = { msg: txt, tipo: 'musica', t: Date.now() };
   }
 }
 async function radio(q) {
   frase('radio');
   const r = await musica.radio(q);
-  if (!r.ok) frase('nomusica');
+  if (r.ok) return;
+  if (r.bloqueado) { decirClip('m_toque'); subtitulo('sistema', 'El visor pide un gesto para dejar sonar la radio: pellizque cualquier cosa (en pantalla, un clic).', 12); return; }
+  decirClip('m_nada');
+  subtitulo('sistema', 'Radio: ' + (r.motivo || musica.motivoRadio || 'no sonó') + '.', 11);
 }
+// si el navegador bloqueó el sonido, suena con el próximo gesto (pellizco del visor, clic o tecla)
+Mano.alGesto = () => musica.desbloquear();
+for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, () => musica.desbloquear(), true);
 musica.buscarYoutube = async (q) => {
   if (!estado.clave) throw Object.assign(new Error('Sin clave de la Console: pongo radio en su lugar.'), { tipo: 'clave' });
   app.uso.consultas++;
@@ -1677,6 +1697,17 @@ renderer.setAnimationLoop((ms, frame) => {
 //  PORTADA (ajustes antes de entrar)
 // ================================================================
 function avisoPortal(t) { const a = $('estXR'); if (a) { a.textContent = t; a.className = 'estado mal'; } }
+function pintarDiag(pasos) {
+  const ol = $('diag'); if (!ol) return;
+  ol.textContent = '';
+  for (const p of pasos) {
+    const li = document.createElement('li'); li.className = p.estado;
+    const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = ICONO[p.estado] || '·';
+    const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = p.titulo;
+    const t = document.createElement('div'); t.className = 'txt'; t.textContent = p.texto;
+    d.append(b, t); li.append(ic, d); ol.append(li);
+  }
+}
 function marcar(id, ok, txt) { const e = $(id); if (!e) return; e.textContent = txt; e.className = 'estado ' + (ok === true ? 'bien' : ok === false ? 'mal' : ''); }
 function actualizarPortada() {
   if (estado.clave && app.ultimoError && Date.now() - app.ultimoError.t < 3600e3) marcar('estClave', false, 'Último error: ' + app.ultimoError.msg);
@@ -1719,6 +1750,22 @@ function iniciarPortada() {
     actualizarPortada();
   };
   $('btnBorrarClave').onclick = () => { estado.clave = ''; guardar(true); clave.value = ''; actualizarPortada(); };
+  $('btnDiag').onclick = async () => {
+    const b = $('btnDiag');
+    if (b.disabled) return;
+    b.disabled = true; b.textContent = 'PROBANDO…';
+    $('diag').hidden = false; $('btnCopiarDiag').hidden = true;
+    audio.iniciar();
+    let pasos = [];
+    try { pasos = await diagnosticar(pintarDiag); } catch (e) { pasos.push({ titulo: 'Diagnóstico', estado: 'mal', texto: String(e?.message || e) }); pintarDiag(pasos); }
+    b.disabled = false; b.textContent = 'DIAGNÓSTICO';
+    app.textoDiag = textoDiagnostico(pasos);
+    $('btnCopiarDiag').hidden = false; $('btnCopiarDiag').textContent = 'COPIAR RESULTADO';
+  };
+  $('btnCopiarDiag').onclick = async () => {
+    try { await navigator.clipboard.writeText(app.textoDiag || ''); $('btnCopiarDiag').textContent = 'COPIADO'; }
+    catch (e) { $('btnCopiarDiag').textContent = 'NO SE PUDO COPIAR'; }
+  };
   $('btnProbarClave').onclick = async () => {
     if (!estado.clave) { marcar('estClave', false, 'Primero guarda la clave.'); return; }
     marcar('estClave', null, 'Probando…');

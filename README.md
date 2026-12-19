@@ -55,11 +55,14 @@ Di «Jarvis» y luego la orden (o todo junto: «Jarvis, pon música de…»).
 
 ## Si algo falla
 
+**Primero toca DIAGNÓSTICO** en la tarjeta de la clave (portada). Prueba uno por uno: la clave, el saldo, los dos modelos, la foto, la búsqueda web, YouTube y la radio, y en cada paso que falla dice qué pasó y qué hacer, con el mensaje original de Claude. Cuesta 1 o 2 centavos (por la búsqueda web) y suena música unos segundos. **COPIAR RESULTADO** copia todo el texto.
+
+- **Sin saldo**: la Console necesita créditos propios (platform.claude.com → Billing). La suscripción Claude Pro **no** incluye la API; Max, Ultra y Team traen créditos mensuales para la API que se reclaman ligando una organización de la Console a tu plan.
+
 - **El recuadro no cae sobre el objeto**: menú de la palma → **Calibrar**, pellizca un objeto y mueve el círculo con las flechas hasta que coincida.
 - **No te oye al decir «Jarvis»**: vuelve a grabar «Jarvis» en el portal en un lugar con poco ruido, o usa **Hablar** del menú de la palma.
-- **Jarvis dice el motivo exacto** cuando Claude falla (también sale escrito y en el panel de la armadura, en «Núcleo IA»): sin saldo → agrega créditos en la Console; clave no válida → cópiala otra vez; límite de peticiones o servidores saturados → reintenta solo y, si sigue, prueba con el otro modelo.
-- **Dice que la búsqueda web está apagada**: actívala en la configuración de tu organización en la Console. Mientras tanto pone radio.
-- **YouTube no suena**: pone una estación de radio parecida en su lugar.
+- **Jarvis dice la causa exacta** con su propia frase (aunque no hayas descargado su voz completa) y el detalle se queda escrito en el subtítulo, en la ficha, en el panel de la armadura («Núcleo IA») y en la portada («Último error»): sin saldo, clave no válida, límite de peticiones, servidores saturados, sin internet… Solo menciona los servidores cuando de verdad fallaron los de Claude. Si algo falla dentro del visor (el modelo 3D, por ejemplo), la ficha se queda lista y solo avisa eso.
+- **Música**: para buscar la canción en YouTube, Claude necesita saldo y la **búsqueda web activada** en la configuración de tu organización en la Console. Si falta algo, Jarvis te dice cuál y pone radio por internet. Si el visor no deja sonar audio sin un gesto, Jarvis dice «Pellizque cualquier cosa para que suene la música» y suena con el siguiente pellizco. Si nada suena, deja escrito el motivo de YouTube y el de la radio.
 - **Sin cámara**: revisa los permisos de la página en el navegador del Quest y que sea un Quest 3 o 3S actualizado.
 
 ## Probar en la PC

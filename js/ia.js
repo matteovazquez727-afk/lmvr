@@ -46,7 +46,7 @@ export const PREGUNTAS = {
 export class ErrorIA extends Error {
   constructor(msg, tipo = 'otro', status = 0) { super(msg); this.tipo = tipo; this.status = status; }
 }
-function errorDe(status, cuerpo) {
+export function errorDe(status, cuerpo) {
   const m = String(cuerpo?.error?.message || ''), t = cuerpo?.error?.type || '';
   const cod = status ? ' (' + status + ')' : '';
   if (status === 401 || t === 'authentication_error') return new ErrorIA('La clave no sirve: cópiala otra vez de la Console' + cod + '.', 'clave', status);
@@ -172,7 +172,7 @@ export function contenidoAnalisis({ img64, modo, mano, etiquetaLocal, etiquetaCu
 }
 
 export async function analizar(opts) {
-  return preguntarClaude({ ...opts, sistema: sistemaAnalisis(opts.nombre || 'Jarvis'), contenido: contenidoAnalisis(opts), maxTokens: 1600 });
+  return preguntarClaude({ ...opts, sistema: sistemaAnalisis(opts.nombre || 'Jarvis'), contenido: contenidoAnalisis(opts), maxTokens: 3000 });
 }
 
 export async function preguntarSobre({ clave, modelo, respaldo, img64, ficha, pregunta, onTexto, onUso, onReintento, signal, nombre }) {
@@ -278,29 +278,41 @@ export async function probarClave(clave, modelo) {
 }
 
 // ---------- lectura de la respuesta (funciona con texto a medias mientras llega) ----------
+// campos que entiende (Claude a veces los escribe con minúsculas, negritas, viñetas o en plural)
+const CAMPOS = { NOMBRE: 'nombre', TIPO: 'tipo', MEDIDAS: 'medidas', MEDIDA: 'medidas', DATO: 'dato', DATOS: 'dato', CURIOSO: 'curioso', DATOCURIOSO: 'curioso',
+  CUIDADO: 'cuidado', CUIDADOS: 'cuidado', VOZ: 'voz', CAJA: 'caja', MODELO: 'modelo' };
+const RE_CAMPO = /^[\s>#*•\-–]*\**\s*([A-Za-zÁÉÍÓÚÑáéíóúñ ]{2,20}?)\s*\**\s*:\s*(.*)$/;
+const sinAcentos = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const limpiarValor = (v) => v.replace(/^\*+\s*|\s*\*+$/g, '').replace(/^["“]|["”]$/g, '').trim();
+
 export function leerFicha(texto, completo = false) {
   const f = { nombre: '', tipo: '', medidas: '', datos: [], curioso: '', cuidado: '', voz: '', modelo: null, modeloPendiente: false, crudo: texto };
   const lineas = texto.split('\n');
   for (let k = 0; k < lineas.length; k++) {
-    const l = lineas[k].trim();
-    const ultima = k === lineas.length - 1 && !completo; // puede venir cortada
-    const m = l.match(/^\**\s*([A-ZÁÉÍÓÚÑ]+)\s*\**\s*:\s*(.*)$/);
+    const m = lineas[k].trim().match(RE_CAMPO);
     if (!m) continue;
-    const campo = m[1], valor = m[2].trim();
-    if (campo === 'NOMBRE') f.nombre = valor;
-    else if (campo === 'TIPO') f.tipo = valor;
-    else if (campo === 'MEDIDAS') f.medidas = valor;
-    else if (campo === 'DATO') { if (valor) f.datos.push(valor); }
-    else if (campo === 'CURIOSO') f.curioso = valor;
-    else if (campo === 'CUIDADO') f.cuidado = valor;
-    else if (campo === 'VOZ') f.voz = valor;
-    else if (campo === 'CAJA') {
+    const campo = CAMPOS[sinAcentos(m[1]).toUpperCase().replace(/\s+/g, '')];
+    if (!campo) continue;
+    const valor = limpiarValor(m[2]);
+    if (campo === 'nombre') { if (!f.nombre) f.nombre = valor; }
+    else if (campo === 'dato') { if (valor) f.datos.push(valor); }
+    else if (campo === 'caja') {
       const n = (valor.match(/-?\d*\.?\d+/g) || []).map(Number);
       if (n.length >= 4 && n.every((x) => x >= -0.05 && x <= 1.05) && n[2] > n[0] && n[3] > n[1]) f.caja = n.slice(0, 4).map((x) => Math.min(1, Math.max(0, x)));
-    }
-    else if (campo === 'MODELO') {
-      if (ultima) { f.modeloPendiente = true; continue; }
-      f.modelo = leerModelo(valor);
+    } else if (campo === 'modelo') {
+      // el JSON puede venir en la misma línea o en las siguientes (con saltos de línea o entre ```)
+      const resto = [lineas[k].slice(lineas[k].indexOf(':') + 1), ...lineas.slice(k + 1)].join('\n');
+      const modelo = leerModelo(resto);
+      if (modelo) { f.modelo = modelo; f.modeloPendiente = false; } else if (!completo) f.modeloPendiente = true;
+    } else if (!f[campo]) f[campo] = valor;
+  }
+  // si Claude no siguió el formato, se rescata lo que dijo en vez de marcar error
+  if (completo && !f.nombre) {
+    const utiles = lineas.map((l) => limpiarValor(l.replace(/^[\s>#*•\-–]+/, ''))).filter((l) => l && !/^[{}\[\]`"]/.test(l));
+    if (utiles.length) {
+      f.nombre = utiles[0].replace(/[.:]+$/, '').slice(0, 60);
+      if (!f.datos.length) f.datos = utiles.slice(1, 4).map((x) => x.slice(0, 160));
+      f.formatoLibre = true;
     }
   }
   return f;

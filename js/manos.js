@@ -15,7 +15,8 @@ export class Mano {
     this.ctrl.addEventListener('disconnected', () => { this.fuente = null; this.activa = false; this.osSel = false; });
     // pellizco del sistema del Quest (el mismo que usa para hacer clic): es el más confiable
     this.osSel = false; this.osVisto = false; this.tPell = 0;
-    this.ctrl.addEventListener('selectstart', () => { this.osSel = true; this.osVisto = true; });
+    // el pellizco del sistema es un gesto del usuario: ahí el navegador deja sonar audio (ver musica.desbloquear)
+    this.ctrl.addEventListener('selectstart', () => { this.osSel = true; this.osVisto = true; Mano.alGesto?.(); });
     this.ctrl.addEventListener('selectend', () => { this.osSel = false; });
 
     this.activa = false;

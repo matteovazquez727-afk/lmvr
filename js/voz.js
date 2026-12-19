@@ -1,6 +1,6 @@
 // NEXO · voz: escucha «Jarvis» (sin tokens), transcribe con Whisper local y habla con Piper local.
-import { audio } from './audio.js?v=5';
-import { estado, guardar, normal, ahora } from './util.js?v=5';
+import { audio } from './audio.js?v=6';
+import { estado, guardar, normal, ahora } from './util.js?v=6';
 
 // velocidad de cada voz (Davefx igual que en los videos: 1.0)
 const VELOCIDAD = { 'es_ES-davefx-medium': 1.0, 'es_MX-ald-medium': 1.04 };
@@ -256,7 +256,7 @@ export const voz = {
   oido: null, idOido: 0, esperas: new Map(),
   iniciarOido() {
     if (this.oido) return;
-    this.oido = new Worker(new URL('../workers/oido.js?v=5', import.meta.url), { type: 'module' });
+    this.oido = new Worker(new URL('../workers/oido.js?v=6', import.meta.url), { type: 'module' });
     this.oido.onmessage = (e) => {
       const m = e.data;
       if (m.tipo === 'progreso') this.alProgreso?.('oido', m.f);
@@ -333,7 +333,7 @@ export const voz = {
   habla: null, idHabla: 0, esperasHabla: new Map(), cargandoVoz: null,
   iniciarHabla() {
     if (this.habla) return this.cargandoVoz;
-    this.habla = new Worker(new URL('../workers/habla.js?v=5', import.meta.url), { type: 'module' });
+    this.habla = new Worker(new URL('../workers/habla.js?v=6', import.meta.url), { type: 'module' });
     this.cargandoVoz = new Promise((res) => {
       this.habla.onmessage = (e) => {
         const m = e.data;
@@ -358,14 +358,14 @@ export const voz = {
     });
   },
   // Dice un texto. clip = nombre de frase pregrabada (sale al instante)
-  async decir(texto, { clip, interrumpir = false } = {}) {
+  async decir(texto, { clip, interrumpir = false, sinSub = false } = {}) {
     if (!texto && !clip) return;
     if (interrumpir) audio.callar();
-    if (!estado.hablar) { if (texto) audio.alHablar?.(texto); return; }
-    if (clip && audio.clips[clip]) return audio.clip(clip);
+    if (!estado.hablar) { if (texto && !sinSub) audio.alHablar?.(texto); return; }
+    if (clip && audio.clips[clip]) return audio.clip(clip, { sinSub });
     const frases = enFrases(texto);
     if (!frases.length) return;
-    if (!this.hablaLista) { this.iniciarHabla(); this._respaldo(texto); return; } // la voz aún se descarga: subtítulos ya
+    if (!this.hablaLista) { this.iniciarHabla(); this._respaldo(texto, sinSub); return; } // la voz aún se descarga: subtítulos ya
     if (!this.hablaFallo) {
       this.iniciarHabla();
       // pide todas las frases en orden; cada una suena en cuanto está lista
@@ -373,14 +373,14 @@ export const voz = {
       let ultima = null;
       for (let i = 0; i < pedidas.length; i++) {
         const r = await pedidas[i];
-        if (r.tipo === 'audio') ultima = audio.pcm(r.pcm, r.sr, frases[i]);
-        else if (i === 0) { this._respaldo(texto); return; }
+        if (r.tipo === 'audio') ultima = audio.pcm(r.pcm, r.sr, sinSub ? '' : frases[i]);
+        else if (i === 0) { this._respaldo(texto, sinSub); return; }
       }
       return ultima;
     }
-    this._respaldo(texto);
+    this._respaldo(texto, sinSub);
   },
-  _respaldo(texto) {
+  _respaldo(texto, sinSub = false) {
     try {
       if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
         const u = new SpeechSynthesisUtterance(prepararTexto(texto));
@@ -388,7 +388,7 @@ export const voz = {
         speechSynthesis.speak(u);
       }
     } catch (e) { /* sin voz */ }
-    audio.alHablar?.(texto);
+    if (!sinSub) audio.alHablar?.(texto);
   },
 };
 

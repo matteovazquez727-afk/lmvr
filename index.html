@@ -64,6 +64,16 @@
   button:hover { filter: brightness(1.12); }
   .estado { min-height: 1.4em; margin: 6px 0 0; font-weight: 600; color: var(--tenue); }
   .estado.bien { color: var(--verde); } .estado.mal { color: var(--rojo); }
+  .diag { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+  .diag li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; padding: 8px 10px; background: rgba(4, 16, 34, 0.72); border-left: 3px solid var(--tenue); }
+  .diag li .ic { font: 700 18px/1.25 Orbitron, sans-serif; color: var(--tenue); }
+  .diag li b { color: var(--tinta); }
+  .diag li .txt { color: var(--tenue); font-weight: 600; overflow-wrap: anywhere; }
+  .diag li.bien { border-color: var(--verde); } .diag li.bien .ic { color: var(--verde); }
+  .diag li.mal { border-color: var(--rojo); } .diag li.mal .ic { color: var(--rojo); } .diag li.mal .txt { color: var(--tinta); }
+  .diag li.aviso { border-color: var(--ambar); } .diag li.aviso .ic { color: var(--ambar); }
+  .diag li.salto { opacity: 0.6; }
+  .nota { font-size: 15px; }
   .vista { position: relative; background: #000; border: 1px solid rgba(58,166,255,0.5); margin: 10px 0 4px; min-height: 120px; display: grid; place-items: center; }
   .vista canvas { width: 100%; display: block; }
   .vista span { position: absolute; color: var(--tenue); font-weight: 600; }
@@ -115,6 +125,9 @@
           <button id="btnBorrarClave" class="sec">QUITAR CLAVE</button>
         </div>
         <p id="estClave" class="estado"></p>
+        <div class="fila"><button id="btnDiag" class="sec">DIAGNÓSTICO</button><button id="btnCopiarDiag" class="sec" hidden>COPIAR RESULTADO</button></div>
+        <p class="nota">Si algo falla (análisis o música), toca <b>DIAGNÓSTICO</b>: prueba la clave, el saldo, los modelos, la foto, la búsqueda web, YouTube y la radio, y dice qué arreglar. Usa 1 o 2 centavos de tu saldo y suena música unos segundos.</p>
+        <ol id="diag" class="diag" hidden></ol>
       </article>
 
       <article class="tarj">
@@ -194,6 +207,6 @@
   </div>
 </main>
 <div id="subPortada" hidden></div>
-<script type="module" src="js/app.js?v=5"></script>
+<script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>
