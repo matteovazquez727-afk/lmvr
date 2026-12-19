@@ -1,6 +1,6 @@
 // NEXO · cámara del visor (passthrough del Quest 3 por getUserMedia), fotos y detector local de objetos
 import * as THREE from 'three';
-import { estado, ESPANOL } from './util.js?v=4';
+import { estado, ESPANOL } from './util.js?v=5';
 
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _v = new THREE.Vector3(), _q = new THREE.Quaternion();
 
@@ -116,11 +116,32 @@ export const camara = {
     return { img64, mini, W, H };
   },
 
+  // foto solo del recuadro elegido con las manos (u0,v0)-(u1,v1); devuelve también una miniatura
+  capturarRecorte(u0, v0, u1, v1, { max = 1024 } = {}) {
+    if (!this.ok) return null;
+    const vw = this.ancho, vh = this.alto;
+    const x = Math.max(0, Math.floor(Math.min(u0, u1) * vw)), y = Math.max(0, Math.floor(Math.min(v0, v1) * vh));
+    const w = Math.max(8, Math.min(vw - x, Math.ceil(Math.abs(u1 - u0) * vw))), h = Math.max(8, Math.min(vh - y, Math.ceil(Math.abs(v1 - v0) * vh)));
+    const k = Math.min(1, max / Math.max(w, h));
+    const W = Math.round(w * k), H = Math.round(h * k);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(this.video, x, y, w, h, 0, 0, W, H);
+    const m = document.createElement('canvas'); m.width = 160; m.height = 160;
+    const lado = Math.min(W, H);
+    m.getContext('2d').drawImage(c, (W - lado) / 2, (H - lado) / 2, lado, lado, 0, 0, 160, 160);
+    return { img64: c.toDataURL('image/jpeg', 0.85).split(',')[1], mini: m.toDataURL('image/jpeg', 0.72), W, H, px: { x, y, w, h } };
+  },
+  // cuadro chico (160 px) para el seguimiento
+  async cuadroChico(ancho = 160) {
+    if (!this.ok) return null;
+    return createImageBitmap(this.video, { resizeWidth: ancho, resizeHeight: Math.round((ancho * this.alto) / this.ancho) || 120, resizeQuality: 'low' });
+  },
+
   // ---------- detector local ----------
   iniciarDetector(alListo) {
     if (this.worker) return;
     try {
-      this.worker = new Worker(new URL('../workers/detector.js?v=4', import.meta.url));
+      this.worker = new Worker(new URL('../workers/detector.js?v=5', import.meta.url));
     } catch (e) { this.detError = 'No se pudo iniciar el detector.'; return; }
     this.worker.onmessage = (e) => {
       const m = e.data;

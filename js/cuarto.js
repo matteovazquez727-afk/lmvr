@@ -1,7 +1,7 @@
 // NEXO · la habitación: planos y mallas del Space Setup del Quest (sin tokens), rayos y barrido de escaneo
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
-import { etiquetaCuarto } from './util.js?v=4';
+import { etiquetaCuarto } from './util.js?v=5';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;

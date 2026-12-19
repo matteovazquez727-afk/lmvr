@@ -156,6 +156,9 @@ export function contenidoAnalisis({ img64, modo, mano, etiquetaLocal, etiquetaCu
     t = `El usuario TIENE UN OBJETO EN SU MANO ${mano === 'left' ? 'IZQUIERDA' : 'DERECHA'}. El círculo cian de la foto marca aproximadamente su mano. Identifica el objeto que sostiene (ignora la mano).`;
   } else if (modo === 'archivo') {
     t = 'Analiza el objeto descrito.';
+  } else if (modo === 'encuadre') {
+    t = 'El usuario ENCUADRÓ CON LAS MANOS exactamente lo que quiere que identifiques: la foto es solo ese recuadro. Identifica el objeto principal (si hay varios, el más grande y centrado).' +
+      ' Al final agrega una línea más: CAJA: x0 y0 x1 y1 — dónde está ese objeto dentro de la foto, en fracciones de 0 a 1 (izquierda, arriba, derecha, abajo), por ejemplo CAJA: 0.12 0.08 0.91 0.97.';
   } else {
     t = 'El usuario SEÑALA algo con el rayo de su mano. El círculo cian de la foto marca aproximadamente el punto señalado (puede estar desplazado unos centímetros). Identifica el objeto señalado.';
   }
@@ -291,6 +294,10 @@ export function leerFicha(texto, completo = false) {
     else if (campo === 'CURIOSO') f.curioso = valor;
     else if (campo === 'CUIDADO') f.cuidado = valor;
     else if (campo === 'VOZ') f.voz = valor;
+    else if (campo === 'CAJA') {
+      const n = (valor.match(/-?\d*\.?\d+/g) || []).map(Number);
+      if (n.length >= 4 && n.every((x) => x >= -0.05 && x <= 1.05) && n[2] > n[0] && n[3] > n[1]) f.caja = n.slice(0, 4).map((x) => Math.min(1, Math.max(0, x)));
+    }
     else if (campo === 'MODELO') {
       if (ultima) { f.modeloPendiente = true; continue; }
       f.modelo = leerModelo(valor);

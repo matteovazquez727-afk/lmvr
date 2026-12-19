@@ -1,14 +1,14 @@
 // NEXO · programa principal: realidad mixta con Jarvis (solo manos)
 import * as THREE from 'three';
-import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=4';
-import { audio } from './audio.js?v=4';
-import { voz } from './voz.js?v=4';
-import { camara } from './camara.js?v=4';
-import { Cuarto } from './cuarto.js?v=4';
-import { Mano } from './manos.js?v=4';
-import { musica } from './musica.js?v=4';
-import * as IA from './ia.js?v=4';
-import * as H from './hud.js?v=4';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=5';
+import { audio } from './audio.js?v=5';
+import { voz } from './voz.js?v=5';
+import { camara } from './camara.js?v=5';
+import { Cuarto } from './cuarto.js?v=5';
+import { Mano } from './manos.js?v=5';
+import { musica } from './musica.js?v=5';
+import * as IA from './ia.js?v=5';
+import * as H from './hud.js?v=5';
 
 const PARAM = new URLSearchParams(location.search);
 const DEMO = PARAM.has('demo');
@@ -70,7 +70,7 @@ const posCabeza = new THREE.Vector3(0, 1.6, 0), quatCabeza = new THREE.Quaternio
 const adelante = new THREE.Vector3(0, 0, -1), derecha = new THREE.Vector3(1, 0, 0);
 const ARRIBA = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q1 = new THREE.Quaternion();
-window.__nexo = { app, estado, camara, voz, musica, audio, manos, cuarto, renderer, cabeza, THREE, get modelo() { return modelo; }, get fichas() { return fichas; }, get dock() { return dock; }, get paneles() { return { pArchivo, pCalib, pResp, pMusica, pSub, pSalud, pEnergia, calibVista }; } };
+window.__nexo = { app, estado, camara, voz, musica, audio, manos, cuarto, renderer, cabeza, THREE, get modelo() { return modelo; }, get fichas() { return fichas; }, get dock() { return dock; }, get encuadre() { return enc; }, get seg() { return seg; }, get cam() { return cam; }, get paneles() { return { pArchivo, pCalib, pResp, pMusica, pSub, pSalud, pEnergia, calibVista, pSeg }; } };
 const idModelo = () => (IA.MODELOS_IA[estado.modelo] || IA.MODELOS_IA.rapido).id;
 // si el modelo elegido no está o está saturado, se prueba una vez el otro
 const idRespaldo = () => (estado.modelo === 'listo' ? IA.MODELOS_IA.rapido : IA.MODELOS_IA.listo).id;
@@ -445,6 +445,7 @@ async function correrAnalisis(f, cap, extra) {
     audio.sonido('listo');
     voz.decir(f.datos.voz || f.datos.nombre);
     if (f.datos.modelo) mostrarModelo(f.datos.modelo, f);
+    if (f.modo === 'encuadre') ajustarSeguimiento(f);
     archivar(f);
     app.ultimaFicha = f;
   } catch (e) {
@@ -583,7 +584,7 @@ function panelesInteractivos() {
   const L = [];
   const add = (p) => { if (p && p.interactivo && p.visible && p.grupo.parent && esVisible(p.grupo)) L.push(p.mesh); };
   for (const f of fichas) { if (!f.minimizada) add(f.tarjeta); else add(f.etq); }
-  add(dock); add(pArchivo); add(pCalib); add(pMusica); add(pResp);
+  add(dock); add(pArchivo); add(pCalib); add(pMusica); add(pResp); add(pSeg);
   if (modelo) add(modelo.controles);
   return L;
 }
@@ -680,13 +681,281 @@ function buscarEnRayo(h, maxT) {
 }
 
 const hoverPrevio = new Map();
+// ================================================================
+//  ENCUADRE CON LAS DOS MANOS Y SEGUIMIENTO DEL OBJETO
+// ================================================================
+// Pellizca con las dos manos juntas y sepáralas: se abre un recuadro con las esquinas en tus dedos.
+// Al soltar, la foto es solo lo de adentro (así Claude ve exactamente lo que elegiste) y el recuadro
+// se queda siguiendo al objeto; se pausa o se quita con su panel.
+const geoBarraGruesa = new THREE.CylinderGeometry(0.0026, 0.0026, 1, 6, 1, true).translate(0, 0.5, 0);
+const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _qe = new THREE.Quaternion();
+function barraG(m, a, b, k = 1) {
+  m.position.copy(a);
+  _e1.copy(b).sub(a);
+  const L = _e1.length();
+  m.scale.set(k, Math.max(L, 0.0001), k);
+  m.quaternion.setFromUnitVectors(ARRIBA, _e1.normalize());
+}
+function crearRecuadro(color) {
+  const grupo = new THREE.Group(); grupo.visible = false;
+  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false });
+  const relleno = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.07, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+  const bordes = [0, 1, 2, 3].map(() => new THREE.Mesh(geoBarra, mat));
+  const esquinas = [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Mesh(geoBarraGruesa, mat));
+  for (const m of [relleno, ...bordes, ...esquinas]) { m.renderOrder = 27; grupo.add(m); }
+  scene.add(grupo);
+  return {
+    grupo, mat, relleno,
+    // c: esquinas en el mundo (arriba-izq, arriba-der, abajo-der, abajo-izq)
+    poner(c, k = 1) {
+      for (let i = 0; i < 4; i++) barraG(bordes[i], c[i], c[(i + 1) % 4], k);
+      for (let i = 0; i < 4; i++) {
+        const p = c[i];
+        for (const [j, vec] of [[0, c[(i + 1) % 4]], [1, c[(i + 3) % 4]]]) {
+          const L = Math.min(0.05 * k, p.distanceTo(vec) * 0.22);
+          barraG(esquinas[i * 2 + j], p, _e2.copy(vec).sub(p).setLength(L).add(p), k);
+        }
+      }
+      relleno.position.copy(c[0]).add(c[2]).multiplyScalar(0.5);
+      relleno.scale.set(c[0].distanceTo(c[1]), c[1].distanceTo(c[2]), 1);
+      relleno.quaternion.copy(quatCabeza);
+      grupo.visible = true;
+    },
+  };
+}
+const recEnc = crearRecuadro(0x7ae6ff);
+const etqEnc = new H.Etiqueta(); etqEnc.interactivo = false; etqEnc.visible = false; scene.add(etqEnc.grupo);
+const enc = { activo: false, r: null };
+
+// recuadro en «tangentes» de la vista (x, y divididos entre la profundidad) a partir de los dos pellizcos
+function rectDeManos(a, b) {
+  _qe.copy(quatCabeza).invert();
+  const la = _e1.copy(a.puntoPellizco).sub(posCabeza).applyQuaternion(_qe), za = Math.max(0.12, -la.z), xa = la.x / za, ya = la.y / za;
+  const lb = _e2.copy(b.puntoPellizco).sub(posCabeza).applyQuaternion(_qe), zb = Math.max(0.12, -lb.z), xb = lb.x / zb, yb = lb.y / zb;
+  return { x0: Math.min(xa, xb), x1: Math.max(xa, xb), y0: Math.min(ya, yb), y1: Math.max(ya, yb), d: (za + zb) / 2 };
+}
+const enVista = (x, y, d) => new THREE.Vector3(x * d, y * d, -d).applyQuaternion(quatCabeza).add(posCabeza);
+function cancelarEncuadre() { enc.activo = false; recEnc.grupo.visible = false; etqEnc.visible = false; }
+
+// devuelve true mientras el encuadre está activo (o justo se terminó en este cuadro)
+function actualizarEncuadre() {
+  const a = manos.find((m) => m.lado === 'left'), b = manos.find((m) => m.lado === 'right');
+  if (!a || !b) return false;
+  if (!enc.activo) {
+    // empieza: las dos manos pellizcan casi al mismo tiempo, juntas y no sobre un panel ni el modelo
+    if (!(a.activa && b.activa && a.pellizco && b.pellizco && a.pendiente && b.pendiente && !a.agarrando && !b.agarrando)) return false;
+    if (Math.abs(a.pendiente.t - b.pendiente.t) > 0.8 || a.puntoPellizco.distanceTo(b.puntoPellizco) > 0.18 || app.calibrando) return false;
+    enc.activo = true; a.pendiente = b.pendiente = null;
+    audio.sonido('fijar');
+  }
+  // termina al soltar cualquiera de las dos
+  if (!a.activa || !b.activa || !a.pellizco || !b.pellizco) {
+    const r = enc.r; cancelarEncuadre();
+    a.pendiente = b.pendiente = null;
+    if (r) terminarEncuadre(r);
+    return true;
+  }
+  const r = (enc.r = rectDeManos(a, b));
+  const c = [enVista(r.x0, r.y1, r.d), enVista(r.x1, r.y1, r.d), enVista(r.x1, r.y0, r.d), enVista(r.x0, r.y0, r.d)];
+  const chico = r.x1 - r.x0 < 0.07 || r.y1 - r.y0 < 0.07;
+  recEnc.mat.color.set(chico ? 0xffbb52 : 0x7ae6ff);
+  recEnc.poner(c, 1);
+  const arriba = c[0].clone().lerp(c[1], 0.5);
+  etqEnc.poner('Encuadre', chico ? 'SEPARE MÁS LAS MANOS' : 'SUELTE PARA ANALIZAR');
+  etqEnc.grupo.position.copy(arriba).addScaledVector(_e1.set(0, 1, 0).applyQuaternion(quatCabeza), 0.03);
+  etqEnc.grupo.quaternion.copy(quatCabeza);
+  etqEnc.grupo.scale.setScalar(clamp(r.d * 0.9, 0.3, 0.8));
+  etqEnc.visible = true;
+  return true;
+}
+
+function terminarEncuadre(r) {
+  if (r.x1 - r.x0 < 0.07 || r.y1 - r.y0 < 0.07) { audio.sonido('error'); subtitulo('sistema', 'Encuadre muy chico: separe más las manos.', 3); return; }
+  if (!camara.ok) { subtitulo('sistema', 'Sin cámara no puedo tomar la foto.', 4); return; }
+  // lo que se ve a través del recuadro, a la distancia del objeto (el mapa del cuarto la da; si no, 1.2 m)
+  const dirCentro = new THREE.Vector3((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, -1).normalize().applyQuaternion(quatCabeza);
+  const golpe = cuarto.lanzar(posCabeza, dirCentro, 6);
+  const D = golpe ? clamp(golpe.dist, 0.3, 4) : 1.2;
+  const uvs = [[r.x0, r.y1], [r.x1, r.y1], [r.x1, r.y0], [r.x0, r.y0]].map(([x, y]) =>
+    camara.proyectar(posCabeza.clone().addScaledVector(new THREE.Vector3(x, y, -1).normalize().applyQuaternion(quatCabeza), D), cabeza));
+  if (uvs.some((p) => !p)) { frase('nover'); return; }
+  let u0 = Math.min(...uvs.map((p) => p.u)), u1 = Math.max(...uvs.map((p) => p.u)), v0 = Math.min(...uvs.map((p) => p.v)), v1 = Math.max(...uvs.map((p) => p.v));
+  const mu = (u1 - u0) * 0.04, mv = (v1 - v0) * 0.04;
+  u0 = clamp(u0 - mu, 0, 1); u1 = clamp(u1 + mu, 0, 1); v0 = clamp(v0 - mv, 0, 1); v1 = clamp(v1 + mv, 0, 1);
+  if (u1 - u0 < 0.03 || v1 - v0 < 0.03) { frase('nover'); subtitulo('sistema', 'El recuadro quedó fuera de la cámara.', 4); return; }
+  analizarEncuadre({ u0, v0, u1, v1 }, D, posCabeza.clone().addScaledVector(dirCentro, D));
+}
+
+// la detección local que más llena el recuadro (solo como pista para Claude)
+function detEnRecuadro(r) {
+  let mejor = null, mx = 0;
+  for (const d of camara.det) {
+    if (d.nombre === 'person') continue;
+    const w = Math.max(0, Math.min(d.x + d.w, r.u1) - Math.max(d.x, r.u0)), h = Math.max(0, Math.min(d.y + d.h, r.v1) - Math.max(d.y, r.v0));
+    const k = (w * h) / Math.max(1e-6, (r.u1 - r.u0) * (r.v1 - r.v0));
+    if (k > mx && k > 0.15) { mx = k; mejor = d; }
+  }
+  return mejor;
+}
+
+function analizarEncuadre(r, D, centro) {
+  app.tUltimoAnalisis = app.t;
+  audio.sonido('fijar');
+  const det = detEnRecuadro(r);
+  const f = new Ficha({ modo: 'encuadre', ancla: centro, etiquetaLocal: det?.es || '', scoreLocal: det?.score || 0, dist: D, sinCamara: !camara.ok });
+  const cap = camara.capturarRecorte(r.u0, r.v0, r.u1, r.v1);
+  iniciarSeguimiento({ x: r.u0, y: r.v0, w: r.u1 - r.u0, h: r.v1 - r.v0 }, D, f);
+  correrAnalisis(f, cap, { modo: 'encuadre', medida: '' });
+  return f;
+}
+
+// ---------- seguimiento (gratis, en el visor) ----------
+// en el visor el recuadro vive en el cuarto (mundo, ancho y alto en metros): si giras la cabeza se queda sobre el objeto,
+// y cada búsqueda empieza donde el giro de la cabeza dice que debe estar el objeto en la imagen
+const seg = { activo: false, pausado: false, perdido: false, fuera: false, caja: null, D: 1.2, Dobj: 1.2, ficha: null, nombre: '', tOk: 0, tPedido: 0, ocupado: false, id: 0, worker: null,
+  mundo: new THREE.Vector3(), ancho: 0.1, alto: 0.1, cabPedido: new THREE.Matrix4() };
+const _sR = new THREE.Vector3(), _sU = new THREE.Vector3(), esqSeg = [0, 1, 2, 3].map(() => new THREE.Vector3());
+const recSeg = crearRecuadro(0x5cf2b6);
+const pSeg = new H.PanelSeguimiento(() => ({
+  estado: seg.pausado ? 'pausa' : seg.perdido ? 'perdido' : seg.ficha && (seg.ficha.estado === 'escaneando' || seg.ficha.estado === 'cargando') ? 'analizando' : 'siguiendo',
+  nombre: seg.ficha?.datos?.nombre || seg.nombre || seg.ficha?.etiquetaLocal || 'Objeto encuadrado',
+}));
+pSeg.alClic = (id) => { if (id === 'seguir') pausarSeguimiento(!seg.pausado); else if (id === 'quitar') quitarSeguimiento(); };
+scene.add(pSeg.grupo); pSeg.visible = false;
+
+function iniciarSeguimiento(caja, D, f) {
+  if (!seg.worker) {
+    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=5', import.meta.url)); } catch (e) { return; }
+    seg.worker.onmessage = alSeguidor;
+    seg.worker.onerror = () => { seg.ocupado = false; };
+  }
+  Object.assign(seg, { activo: true, pausado: false, perdido: false, fuera: false, caja: { ...caja }, D, Dobj: D, ficha: f, nombre: f?.etiquetaLocal || '', tOk: app.t, ocupado: true, id: seg.id + 1 });
+  anclarSeguimiento(caja, cabeza, 1);
+  const id = seg.id;
+  camara.cuadroChico().then((bmp) => {
+    if (bmp && seg.activo && seg.id === id) seg.worker.postMessage({ tipo: 'iniciar', bitmap: bmp, caja: seg.caja, id }, [bmp]);
+    else { bmp?.close?.(); seg.ocupado = false; }
+  }).catch(() => { seg.ocupado = false; });
+  pSeg.redibujar();
+}
+// recuadro de la imagen -> centro y tamaño en el cuarto (con la pose de la cabeza de cuando se tomó el cuadro)
+function anclarSeguimiento(caja, cab, k) {
+  // seg.D es la distancia al objeto (no la profundidad de frente): así no se recorre al girar la cabeza
+  const { origen, dir } = camara.rayo(caja.x + caja.w / 2, caja.y + caja.h / 2, cab);
+  const nuevo = origen.addScaledVector(dir, seg.D);
+  const z = camara.proyectar(nuevo, cab)?.z || seg.D;
+  const ancho = (caja.w / camara.fx()) * z, alto = (caja.h / camara.fy()) * z;
+  if (k >= 1) { seg.mundo.copy(nuevo); seg.ancho = ancho; seg.alto = alto; return; }
+  seg.mundo.lerp(nuevo, k); seg.ancho += (ancho - seg.ancho) * k; seg.alto += (alto - seg.alto) * k;
+}
+function alSeguidor(e) {
+  const m = e.data;
+  seg.ocupado = false;
+  if (m.tipo !== 'caja' || !seg.activo || m.id !== seg.id) return;
+  if (m.ok) {
+    const c = seg.caja, n = m.caja, k = 0.65;
+    seg.caja = { x: c.x + (n.x - c.x) * k, y: c.y + (n.y - c.y) * k, w: c.w + (n.w - c.w) * k, h: c.h + (n.h - c.h) * k };
+    if (app.modo === 'xr' && m.tipo === 'caja' && m.pedido !== 'iniciar') anclarSeguimiento(n, seg.cabPedido, 0.7);
+    seg.tOk = app.t;
+    if (seg.perdido) { seg.perdido = false; pSeg.redibujar(); }
+  } else if (!seg.perdido && app.t - seg.tOk > 1.2) { seg.perdido = true; pSeg.redibujar(); audio.sonido('error'); }
+}
+function pausarSeguimiento(p) { if (!seg.activo) return; seg.pausado = p; if (!p) seg.tOk = app.t; pSeg.redibujar(); }
+function quitarSeguimiento(callado = false) {
+  if (!seg.activo) return;
+  seg.activo = false; seg.ficha = null; seg.id++; seg.ocupado = false;
+  recSeg.grupo.visible = false; pSeg.visible = false;
+  if (!callado) frase('hecho');
+}
+// cuando Claude dice dónde está el objeto dentro de la foto (CAJA) y cuánto mide, el recuadro
+// se ajusta al objeto (se sigue mejor) y se calcula a qué distancia está de verdad
+function ajustarSeguimiento(f) {
+  if (!seg.activo || seg.ficha !== f) return;
+  seg.nombre = f.datos.nombre || seg.nombre; pSeg.redibujar();
+  const caja = f.datos.caja; if (!caja) return;
+  const s = seg.caja, [a, b, c, d] = caja;
+  const nueva = { x: s.x + a * s.w, y: s.y + b * s.h, w: (c - a) * s.w, h: (d - b) * s.h };
+  if (nueva.w < 0.012 || nueva.h < 0.012) return;
+  const m = (String(f.datos.medidas || '').match(/\d+(?:[.,]\d+)?/g) || []).slice(0, 3).map((x) => parseFloat(x.replace(',', '.')));
+  let D = seg.D;
+  if (m.length >= 2 && m.every((x) => x > 0)) {
+    const dAlto = (m[0] / 100) * camara.fy() / nueva.h, dAncho = (Math.max(m[1], m[2] || 0) / 100) * camara.fx() / nueva.w;
+    const est = Math.sqrt(dAlto * dAncho);
+    if (isFinite(est) && est > 0) D = clamp(est, 0.25, 5);
+  }
+  iniciarSeguimiento(nueva, seg.D, f);
+  seg.Dobj = D;
+}
+function tickSeguimiento(dt) {
+  if (!seg.activo || app.modo === 'portada') { recSeg.grupo.visible = false; pSeg.visible = false; return; }
+  const xr = app.modo === 'xr';
+  // dónde debe estar el objeto en la imagen según el giro de la cabeza (en el visor)
+  let pred = null;
+  if (xr) {
+    const p = camara.proyectar(seg.mundo, cabeza);
+    const dentro = !!p && p.u > 0.01 && p.u < 0.99 && p.v > 0.01 && p.v < 0.99;
+    if (dentro) { seg.fuera = false; pred = { x: p.u, y: p.v }; }
+    else {
+      seg.fuera = true;
+      if (!seg.perdido && app.t - seg.tOk > 1.2) { seg.perdido = true; pSeg.redibujar(); }
+    }
+  }
+  // un cuadro nuevo ~10 veces por segundo (si el objeto quedó fuera de la cámara, se espera a que vuelva)
+  if (!seg.pausado && !seg.ocupado && !seg.fuera && camara.ok && app.t - seg.tPedido > 0.09) {
+    seg.ocupado = true; seg.tPedido = app.t;
+    const id = seg.id, cab = cabeza.clone();
+    camara.cuadroChico().then((bmp) => {
+      if (bmp && seg.activo && seg.id === id) { seg.cabPedido.copy(cab); seg.worker.postMessage({ tipo: 'seguir', bitmap: bmp, id, centro: pred }, [bmp]); }
+      else { bmp?.close?.(); seg.ocupado = false; }
+    }).catch(() => { seg.ocupado = false; });
+  }
+  // la distancia se ajusta suave (cuando Claude da las medidas) y el recuadro se recorre sobre la misma línea de vista
+  const Dant = seg.D;
+  seg.D += (seg.Dobj - seg.D) * (1 - Math.exp(-dt * 3));
+  if (xr && Math.abs(seg.D - Dant) > 1e-5) seg.mundo.sub(posCabeza).multiplyScalar(seg.D / Dant).add(posCabeza), seg.ancho *= seg.D / Dant, seg.alto *= seg.D / Dant;
+  const c = seg.caja;
+  if (seg.ficha && fichas.includes(seg.ficha)) {
+    if (!seg.pausado && !seg.perdido) seg.ficha.ancla.lerp(xr ? seg.mundo : camara.desproyectar(c.x + c.w / 2, c.y + c.h / 2, seg.D, cabeza), 1 - Math.exp(-dt * 10));
+    if (seg.ficha.datos?.nombre && seg.nombre !== seg.ficha.datos.nombre) { seg.nombre = seg.ficha.datos.nombre; pSeg.redibujar(); }
+  }
+  pSeg.visible = true;
+  if (xr) {
+    // recuadro de frente a la cabeza, centrado en el objeto
+    _sR.set(1, 0, 0).applyQuaternion(quatCabeza); _sU.set(0, 1, 0).applyQuaternion(quatCabeza);
+    const a2 = seg.ancho / 2, h2 = seg.alto / 2;
+    esqSeg[0].copy(seg.mundo).addScaledVector(_sR, -a2).addScaledVector(_sU, h2);
+    esqSeg[1].copy(seg.mundo).addScaledVector(_sR, a2).addScaledVector(_sU, h2);
+    esqSeg[2].copy(seg.mundo).addScaledVector(_sR, a2).addScaledVector(_sU, -h2);
+    esqSeg[3].copy(seg.mundo).addScaledVector(_sR, -a2).addScaledVector(_sU, -h2);
+    recSeg.mat.color.set(seg.pausado ? 0x8fb3cc : seg.perdido ? 0xffbb52 : 0x5cf2b6);
+    recSeg.mat.opacity = seg.perdido ? 0.45 + 0.3 * Math.sin(app.t * 6) : 0.9;
+    recSeg.relleno.material.color.copy(recSeg.mat.color);
+    const dist = seg.mundo.distanceTo(posCabeza);
+    recSeg.poner(esqSeg, clamp(dist / 0.6, 1, 3));
+    const escP = clamp(dist * 0.85, 0.35, 1.6);
+    pSeg.grupo.position.copy(seg.mundo).addScaledVector(_sU, h2 + 0.04 * escP);
+    pSeg.grupo.lookAt(posCabeza); pSeg.grupo.scale.setScalar(escP);
+  } else {
+    recSeg.grupo.visible = false;
+    const { hw, hh } = vista2d(), s = clamp(hw / 0.8, 0.32, 0.75);
+    pSeg.grupo.position.set(0, hh - 0.05 * s - 0.02, -0.9).applyQuaternion(cam.quaternion).add(cam.position);
+    pSeg.grupo.quaternion.copy(cam.quaternion); pSeg.grupo.scale.setScalar(s * 1.2);
+  }
+}
+
 function interaccionManos(dt) {
+  // encuadre con las dos manos: mientras dura, no hay rayos ni pellizcos sueltos
+  if (actualizarEncuadre(dt)) {
+    for (const h of manos) { h.ocultarRayo(); h.progreso.visible = false; etiquetasMano[h.i].visible = false; marcosDet[h.i].visible = false; }
+    return;
+  }
   const mallas = panelesInteractivos();
   const hovers = new Map();
   let resaltado = null;
   for (const h of manos) {
     const etq = etiquetasMano[h.i], marco = marcosDet[h.i];
     etq.visible = false; marco.visible = false;
+    if (h.finPellizco) alSoltar(h);
     if (!h.activa) { h.ocultarTodo(); soltarModelo(h); h.objetivo = null; continue; }
     if (app.arrancando) { h.ocultarTodo(); h.objetivo = null; continue; }
     // 1) dedo cerca de un panel: se toca como pantalla
@@ -768,11 +1037,16 @@ function alPellizcar(h, o) {
   if (o.tipo === 'panel') { if (o.boton) clic(o.panel, o.boton.id); return; }
   if (o.tipo === 'modelo') { agarrarModelo(h, 'lejos', o.dist); return; }
   if (app.calibrando) { app.calibPunto = o.punto.clone(); audio.sonido('fijar'); return; }
-  // así no se analiza solo: la mano tiene que estar apuntando firme y no recién haber analizado algo
-  if (h.velAng > 70) return;
+  // se analiza al soltar: si la otra mano también pellizca junto a esta, se vuelve un encuadre
+  h.pendiente = { o: { punto: o.punto.clone(), dist: o.dist, item: o.item, det: o.det, uv: o.uv }, t: app.t, firme: h.velAng <= 70 };
+}
+// al soltar el pellizco: analiza lo que apuntaba (solo si apuntaba firme y no acaba de analizar algo)
+function alSoltar(h) {
+  const p = h.pendiente; h.pendiente = null;
+  if (!p || !p.firme || enc.activo || app.t - p.t > 1.5) return;
   if (app.t - (app.tUltimoAnalisis ?? -99) < 2.5) return;
   app.tUltimoAnalisis = app.t;
-  analizarSenalado({ punto: o.punto, dist: o.dist, item: o.item, det: o.det, uv: o.uv, mano: h });
+  analizarSenalado({ ...p.o, mano: h });
 }
 
 const T_TOMAR = 1.4;
@@ -934,7 +1208,7 @@ function actualizarRig(dt) {
     pEnergia.grupo.position.set(hw - 0.125 * s - 0.01, hh - 0.18 * s - 0.01, -0.9); pEnergia.grupo.rotation.set(0, 0, 0); pEnergia.grupo.scale.setScalar(s);
     pMusica.grupo.position.set(hw - 0.15 * s - 0.01, hh - 0.36 * s - 0.06 * s - 0.02, -0.9); pMusica.grupo.rotation.set(0, 0, 0); pMusica.grupo.scale.setScalar(s);
     const ss = clamp((hw * 2 * 0.9) / 0.66, 0.3, 1);
-    pSub.grupo.position.set(0, -hh * 0.8 + 0.045 * ss + 0.012, -0.9); // arriba de la barra de botones pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss);
+    pSub.grupo.position.set(0, -hh * 0.8 + 0.045 * ss + 0.012, -0.9); pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss); // arriba de la barra de botones
     const sr = clamp((hw * 2 * 0.7) / 0.52, 0.3, 1);
     pResp.grupo.position.set(0, hh * 0.25, -0.9); pResp.grupo.rotation.set(0, 0, 0); pResp.grupo.scale.setScalar(sr);
     const sa = clamp((hw * 2 * 0.8) / 0.66, 0.3, 1);
@@ -993,7 +1267,7 @@ function limpiarMusica(q) {
   return s.replace(/\s+/g, ' ').trim();
 }
 const VERBO_MUSICA = /^(?:(?:puedes|podrias|quiero que|me|nos|oye|ahora)\s+)*(?:pon(?:me|le|ga|gas|er|erme|es)?|reproduce(?:me)?|reproducir|toca(?:me)?|tocar|quiero (?:escuchar|oir)|escuchar|oir|busca(?:me)?|pon a sonar|ponme a sonar|dale play a)\s+(.*)$/;
-const NO_ES_MUSICA = /\b(modelo|holograma|hud|paneles|interfaz|etiquetas|archivo|tamano real|calibr\w*|volumen|pausa|silencio)\b/;
+const NO_ES_MUSICA = /\b(modelo|holograma|hud|paneles|interfaz|etiquetas|archivo|tamano real|calibr\w*|volumen|pausa|silencio|seguimiento|recuadro|encuadre)\b/;
 
 async function comandoLocal(n) {
   let m;
@@ -1006,6 +1280,9 @@ async function comandoLocal(n) {
     if (!q || /^(musica|algo|la musica)$/.test(q)) { if (musica.modo === 'pausa') { musica.reanudar(); hecho(); return true; } q = 'lofi hip hop para concentrarse'; }
     pedirMusica(q); return true;
   }
+  if (/\b(quita|quitale|borra|cancela|deja de seguir|olvida)\b.*\b(seguimiento|recuadro|encuadre|objeto)\b|^deja de seguir/.test(n)) { if (seg.activo) quitarSeguimiento(); else hecho(); return true; }
+  if (/\b(pausa|pausar|deten)\b.*\b(seguimiento|recuadro)\b/.test(n)) { pausarSeguimiento(true); hecho(); return true; }
+  if (/\b(sigue|seguir|reanuda|continua)\b.*\b(seguimiento|objeto|siguiendo|recuadro)\b/.test(n)) { pausarSeguimiento(false); hecho(); return true; }
   if (/^(?:pon(?:le)? )?(?:pausa|pausala|pausar)$/.test(n)) { musica.pausar(); frase('pausa'); return true; }
   if (/^pon (?:las )?etiquetas$/.test(n)) { estado.etiquetas = true; guardar(); hecho(); return true; }
   if (/^pon (?:el )?(?:hud|paneles)$/.test(n)) { ponerHud(true); return true; }
@@ -1230,7 +1507,7 @@ function iniciarModo() {
 }
 function terminarModo() {
   app.modo = 'portada'; app.arrancando = false; app.calibrando = false;
-  cerrarTodo(); quitarModelo(); cerrarCalib();
+  cerrarTodo(); quitarModelo(); cerrarCalib(); quitarSeguimiento(true); cancelarEncuadre();
   for (const h of manos) h.ocultarTodo();
   for (const e of [...etiquetasMano, ...etiquetasDet]) e.visible = false;
   for (const p of [pSalud, pEnergia, pSub, pMusica, pResp, pArranque, dock]) p.visible = false;
@@ -1239,7 +1516,7 @@ function terminarModo() {
 }
 
 // ---------- modo pantalla (mouse o dedo) ----------
-const puntero = { x: 0, y: 0, ndc: new THREE.Vector2(), arrastre: null, dentro: false };
+const puntero = { x: 0, y: 0, ndc: new THREE.Vector2(), arrastre: null, dentro: false, sel: null };
 function rayoPantalla(e) {
   const r = renderer.domElement.getBoundingClientRect();
   puntero.x = e.clientX; puntero.y = e.clientY;
@@ -1262,13 +1539,14 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     const s = new THREE.Sphere(modelo.grupo.position, modelo.r * modelo.esc + 0.02);
     if (rc.ray.intersectsSphere(s)) { puntero.arrastre = { x: e.clientX, y: e.clientY }; modelo.girando = false; renderer.domElement.setPointerCapture(e.pointerId); return; }
   }
-  const uv = uvDePantalla(e.clientX, e.clientY);
-  const punto = rc.ray.origin.clone().addScaledVector(rc.ray.direction, 1.0);
-  analizarSenalado({ punto, dist: 1, uv, det: camara.buscar(uv.u, uv.v) });
+  // espacio vacío: un clic analiza ese punto; arrastrar dibuja un recuadro y analiza solo lo de adentro
+  puntero.sel = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
+  try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* nada */ }
 });
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (app.modo !== '2d') return;
   rayoPantalla(e); puntero.dentro = true;
+  if (puntero.sel) { puntero.sel.x1 = e.clientX; puntero.sel.y1 = e.clientY; }
   if (puntero.arrastre && modelo) {
     const dx = e.clientX - puntero.arrastre.x, dy = e.clientY - puntero.arrastre.y;
     modelo.grupo.rotateOnWorldAxis(ARRIBA, dx * 0.01);
@@ -1276,7 +1554,25 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     puntero.arrastre = { x: e.clientX, y: e.clientY };
   }
 });
-renderer.domElement.addEventListener('pointerup', () => { puntero.arrastre = null; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  puntero.arrastre = null;
+  const sel = puntero.sel; puntero.sel = null;
+  if (!sel || app.modo !== '2d') return;
+  rayoPantalla(e);
+  const w = Math.abs(sel.x1 - sel.x0), h = Math.abs(sel.y1 - sel.y0);
+  if (w > 24 && h > 24) {
+    const a = uvDePantalla(Math.min(sel.x0, sel.x1), Math.min(sel.y0, sel.y1)), b = uvDePantalla(Math.max(sel.x0, sel.x1), Math.max(sel.y0, sel.y1));
+    const r = { u0: clamp(a.u, 0, 1), v0: clamp(a.v, 0, 1), u1: clamp(b.u, 0, 1), v1: clamp(b.v, 0, 1) };
+    if (r.u1 - r.u0 > 0.02 && r.v1 - r.v0 > 0.02) {
+      rayoPantalla({ clientX: (sel.x0 + sel.x1) / 2, clientY: (sel.y0 + sel.y1) / 2 });
+      analizarEncuadre(r, 1, rc.ray.origin.clone().addScaledVector(rc.ray.direction, 1.0));
+    }
+    return;
+  }
+  const uv = uvDePantalla(sel.x0, sel.y0);
+  const punto = rc.ray.origin.clone().addScaledVector(rc.ray.direction, 1.0);
+  analizarSenalado({ punto, dist: 1, uv, det: camara.buscar(uv.u, uv.v) });
+});
 renderer.domElement.addEventListener('pointerleave', () => { puntero.dentro = false; });
 renderer.domElement.addEventListener('wheel', (e) => {
   if (app.modo !== '2d' || !modelo) return;
@@ -1308,8 +1604,24 @@ function dibujarCapa2d() {
   const g = c.getContext('2d');
   if (c.width !== window.innerWidth || c.height !== window.innerHeight) { c.width = window.innerWidth; c.height = window.innerHeight; }
   g.clearRect(0, 0, c.width, c.height);
-  if (!estado.etiquetas || !camara.ok || app.arrancando) return;
+  if (!camara.ok || app.arrancando) return;
   const W = c.width, Hh = c.height, esc = Math.max(W / camara.ancho, Hh / camara.alto), dw = camara.ancho * esc, dh = camara.alto * esc, ox = (W - dw) / 2, oy = (Hh - dh) / 2;
+  const sel = puntero.sel;
+  if (sel && Math.abs(sel.x1 - sel.x0) > 6 && Math.abs(sel.y1 - sel.y0) > 6) {
+    const x = Math.min(sel.x0, sel.x1), y = Math.min(sel.y0, sel.y1), w = Math.abs(sel.x1 - sel.x0), h = Math.abs(sel.y1 - sel.y0);
+    g.fillStyle = 'rgba(122,230,255,0.08)'; g.fillRect(x, y, w, h);
+    g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeStyle = '#7ae6ff'; g.strokeRect(x, y, w, h); g.setLineDash([]);
+    g.font = '700 15px Rajdhani, sans-serif'; g.fillStyle = '#9feaff'; g.fillText('SUELTE PARA ANALIZAR SOLO ESTO', x + 6, y - 6);
+  }
+  if (seg.activo && seg.caja) {
+    const k = seg.caja, x = ox + k.x * dw, y = oy + k.y * dh, w = k.w * dw, h = k.h * dh, L = Math.min(26, w / 3, h / 3);
+    const col = seg.pausado ? 'rgba(143,179,204,0.9)' : seg.perdido ? 'rgba(255,187,82,0.95)' : 'rgba(92,242,182,0.95)';
+    g.lineWidth = 3; g.strokeStyle = col; g.strokeRect(x, y, w, h);
+    g.lineWidth = 5; g.beginPath();
+    for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.moveTo(cx + sx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + sy * L); }
+    g.stroke();
+  }
+  if (!estado.etiquetas) return;
   g.lineWidth = 2; g.font = '600 15px Rajdhani, sans-serif';
   for (const d of camara.det) {
     if (d.score < 0.45) continue;
@@ -1350,6 +1662,7 @@ renderer.setAnimationLoop((ms, frame) => {
   camara.tick(performance.now());
   if (app.modo === 'xr') { for (const h of manos) { h.actualizar(dt); h.actualizarEsqueleto(); } interaccionManos(dt); }
   else interaccionPuntero(dt);
+  tickSeguimiento(dt);
   for (const f of [...fichas]) f.tick(dt);
   actualizarModelo(dt);
   actualizarRig(dt);

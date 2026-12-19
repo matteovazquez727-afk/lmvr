@@ -151,7 +151,7 @@ export class Tarjeta extends Panel {
     const err = f.estado === 'error', cargando = f.estado === 'escaneando' || f.estado === 'cargando';
     marco(g, 4, 4, W - 8, H - 8, { color: err ? COL.rojo : COL.azul, acento: err ? COL.rojo : COL.cian });
     // encabezado
-    texto(g, (f.nombreIA || 'JARVIS').toUpperCase() + ' // ' + (f.modo === 'tomar' ? 'EN SU MANO' : f.modo === 'archivo' ? 'ARCHIVO' : 'ANÁLISIS'), 38, 52, { tam: 24, num: true, peso: 700, color: COL.cian, espaciado: 3 });
+    texto(g, (f.nombreIA || 'JARVIS').toUpperCase() + ' // ' + (f.modo === 'tomar' ? 'EN SU MANO' : f.modo === 'archivo' ? 'ARCHIVO' : f.modo === 'encuadre' ? 'ENCUADRE' : 'ANÁLISIS'), 38, 52, { tam: 24, num: true, peso: 700, color: COL.cian, espaciado: 3 });
     const est = err ? 'ERROR' : cargando ? 'ANALIZANDO' + '.'.repeat(1 + (Math.floor(this.t * 3) % 3)) : f.vista === 'pregunta' && f.pregunta?.estado === 'cargando' ? 'CONSULTANDO…' : 'EN LÍNEA';
     const colEst = err ? COL.rojo : cargando ? COL.ambar : COL.verde;
     g.fillStyle = colEst; g.beginPath(); g.arc(W - 250, 44, 8, 0, Math.PI * 2); g.fill();
@@ -434,6 +434,23 @@ export class ControlesModelo extends Panel {
     const bs = [['real', 'TAMAÑO REAL', d.esReal], ['ajustar', 'A LA MANO'], ['holo', d.holo ? 'COLOR' : 'HOLOGRAMA'], ['girar', 'GIRAR', d.girando], ['cerrar', '']];
     const y = 72, h = H - y - 20, gap = 10; let x = 20; const w = (W - 40 - 70 - gap * 4) / 4;
     for (const [id, et, act] of bs) { const ww = id === 'cerrar' ? 70 : w; this.boton(g, id, x, y, ww, h, et, { icono: id === 'cerrar' ? 'x' : null, activo: act, tam: 23 }); x += ww + gap; }
+  }
+}
+
+// ---------- seguimiento del objeto encuadrado ----------
+export class PanelSeguimiento extends Panel {
+  constructor(datos) { super(0.24, 0.062, 720, { orden: 15 }); this.datos = datos; }
+  pintar(g) {
+    const W = this.W, H = this.H, d = this.datos();
+    const col = d.estado === 'perdido' ? COL.ambar : d.estado === 'pausa' ? COL.tenue : COL.verde;
+    marco(g, 4, 4, W - 8, H - 8, { corte: 12, color: col, acento: col });
+    g.fillStyle = col; g.beginPath(); g.arc(30, 46, 9, 0, Math.PI * 2); g.fill();
+    const est = { siguiendo: 'SIGUIENDO', pausa: 'EN PAUSA', perdido: 'LO PERDÍ DE VISTA', analizando: 'ANALIZANDO' }[d.estado] || '';
+    texto(g, est, 48, 54, { tam: 24, peso: 700, color: col, espaciado: 2, max: W * 0.5 - 50 });
+    texto(g, d.nombre || 'Objeto encuadrado', 22, 100, { tam: 26, peso: 700, max: W * 0.5 - 30 });
+    const y = 22, h = H - 44, x0 = W * 0.52, gap = 10, w = (W - x0 - 20 - gap - 80);
+    this.boton(g, 'seguir', x0, y, w, h, d.estado === 'pausa' ? 'SEGUIR' : 'PAUSAR', { icono: d.estado === 'pausa' ? 'play' : 'pausa', tam: 22 });
+    this.boton(g, 'quitar', x0 + w + gap, y, 80, h, '', { icono: 'x', color: COL.rojo });
   }
 }
 
