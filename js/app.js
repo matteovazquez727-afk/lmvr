@@ -1,14 +1,14 @@
 // NEXO · programa principal: realidad mixta con Jarvis (solo manos)
 import * as THREE from 'three';
-import { estado, guardar, $, clamp, normal, esperar } from './util.js';
-import { audio } from './audio.js';
-import { voz } from './voz.js';
-import { camara } from './camara.js';
-import { Cuarto } from './cuarto.js';
-import { Mano } from './manos.js';
-import { musica } from './musica.js';
-import * as IA from './ia.js';
-import * as H from './hud.js';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=4';
+import { audio } from './audio.js?v=4';
+import { voz } from './voz.js?v=4';
+import { camara } from './camara.js?v=4';
+import { Cuarto } from './cuarto.js?v=4';
+import { Mano } from './manos.js?v=4';
+import { musica } from './musica.js?v=4';
+import * as IA from './ia.js?v=4';
+import * as H from './hud.js?v=4';
 
 const PARAM = new URLSearchParams(location.search);
 const DEMO = PARAM.has('demo');
