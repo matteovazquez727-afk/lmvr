@@ -1,0 +1,1349 @@
+// NEXO · programa principal: realidad mixta con Jarvis (solo manos)
+import * as THREE from 'three';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js';
+import { audio } from './audio.js';
+import { voz } from './voz.js';
+import { camara } from './camara.js';
+import { Cuarto } from './cuarto.js';
+import { Mano } from './manos.js';
+import { musica } from './musica.js';
+import * as IA from './ia.js';
+import * as H from './hud.js';
+
+const PARAM = new URLSearchParams(location.search);
+const DEMO = PARAM.has('demo');
+
+// Frases pregrabadas (salen al instante, sin esperar a la voz neuronal)
+export const CLIPS = [
+  ['b1', 'Iniciando sistemas, señor.'], ['b2', 'Calibrando sensores ópticos.'], ['b2x', 'Cámara no disponible. Continuaré sin visión.'],
+  ['b3', 'Mapeando la habitación.'], ['b3x', 'No encuentro el mapa de la habitación. Usaré solo la cámara.'], ['b4', 'Reconocimiento de objetos en línea.'], ['b5', 'Sistema de voz en línea.'],
+  ['b5x', 'Micrófono no disponible. Use los gestos, señor.'], ['b6', 'Todos los sistemas operativos. Bienvenido, señor.'],
+  ['b7', 'No tengo su clave de la consola. El análisis profundo está desactivado.'],
+  ['si1', '¿Sí, señor?'], ['si2', 'Le escucho.'], ['si3', 'Dígame, señor.'],
+  ['an1', 'Analizando.'], ['an2', 'Un momento, señor.'], ['an3', 'Escaneando.'],
+  ['nover', 'No logro verlo, señor. Acérquelo a mi campo de visión.'], ['sinclave', 'Necesito su clave de la consola para eso, señor.'],
+  ['error', 'Hubo un problema con mis servidores, señor.'], ['sinred', 'Perdí la conexión con mis servidores, señor.'],
+  ['buscando', 'Buscando su música.'], ['musica', 'Reproduciendo, señor.'], ['radio', 'Sintonizando la radio.'], ['pausa', 'Música en espera, señor.'],
+  ['nomusica', 'No encontré esa canción, señor.'], ['hecho', 'Hecho, señor.'], ['adios', 'Apagando sistemas. Hasta pronto, señor.'],
+  ['calibrar', 'Modo de calibración. Pellizque algo y ajuste el círculo.'], ['archivo', 'Abriendo el archivo.'], ['hudon', 'Paneles en pantalla.'],
+  ['hudoff', 'Paneles ocultos.'], ['escaneo', 'Escaneando la habitación.'], ['entrar', 'Para eso necesito estar en realidad mixta, señor.'],
+  ['noentendi', 'Disculpe, señor, no le entendí.'],
+].map(([n, t]) => ({ n, t }));
+const TEXTO_CLIP = Object.fromEntries(CLIPS.map((c) => [c.n, c.t]));
+const frase = (n) => voz.decir(TEXTO_CLIP[n] || '', { clip: n });
+
+// ---------- escena ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: DEMO });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 0);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.domElement.id = 'lienzo';
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.02, 60);
+cam.position.set(0, 1.6, 0);
+scene.add(cam);
+scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x24384f, 2.4));
+const sol = new THREE.DirectionalLight(0xffffff, 1.8); sol.position.set(0.6, 2.5, 1.2); scene.add(sol);
+
+const cuarto = new Cuarto(scene);
+const manos = [new Mano(renderer, 0, scene), new Mano(renderer, 1, scene)];
+if (DEMO) {
+  // vista previa: la «cámara» es la misma vista que se graba, y se dibujan manos de maniquí
+  camara.desfase.set(0, 0, 0);
+  if (PARAM.get('focal')) camara.focal = +PARAM.get('focal');
+  for (const m of manos) m.crearEsqueleto(scene);
+}
+const rc = new THREE.Raycaster();
+
+const app = {
+  modo: 'portada', sesion: null, t: 0, fps: 72, tInicio: 0, uso: { consultas: 0, tokens: 0 }, historial: [], ultimaFicha: null,
+  calibrando: false, calibPunto: null, oyendo: false, procesando: false, nivelDb: -90, nivelHist: new Array(46).fill(-90),
+  errorIA: false, bateria: { nivel: 1, cargando: false, real: false }, arrancando: false, kClip: 0, tDetUsado: 0,
+};
+
+
+const cabeza = new THREE.Matrix4();
+const posCabeza = new THREE.Vector3(0, 1.6, 0), quatCabeza = new THREE.Quaternion();
+const adelante = new THREE.Vector3(0, 0, -1), derecha = new THREE.Vector3(1, 0, 0);
+const ARRIBA = new THREE.Vector3(0, 1, 0);
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q1 = new THREE.Quaternion();
+window.__nexo = { app, estado, camara, voz, musica, audio, manos, cuarto, renderer, cabeza, THREE, get modelo() { return modelo; }, get fichas() { return fichas; }, get dock() { return dock; }, get paneles() { return { pArchivo, pCalib, pResp, pMusica, pSub, pSalud, pEnergia, calibVista }; } };
+const idModelo = () => (IA.MODELOS_IA[estado.modelo] || IA.MODELOS_IA.rapido).id;
+const alUso = (u) => { app.uso.tokens += (u.entrada || 0) + (u.salida || 0); };
+const adelanteHoriz = () => _v3.set(adelante.x, 0, adelante.z).normalize();
+
+// ---------- piezas visuales reutilizables ----------
+const matLinea = new THREE.MeshBasicMaterial({ color: 0x6fd8ff, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false });
+const geoBarra = new THREE.CylinderGeometry(0.0012, 0.0012, 1, 6, 1, true).translate(0, 0.5, 0);
+function barra(m, a, b) {
+  m.position.copy(a);
+  _v1.copy(b).sub(a);
+  const L = _v1.length();
+  m.scale.set(1, Math.max(L, 0.0001), 1);
+  m.quaternion.setFromUnitVectors(ARRIBA, _v1.normalize());
+}
+function corchetesGeo(L = 0.28) {
+  const p = [];
+  for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+    p.push(x, y, 0, x - Math.sign(x) * L, y, 0, x, y, 0, x, y - Math.sign(y) * L, 0);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); return g;
+}
+const geoCorchetes = corchetesGeo();
+const geosProgreso = Array.from({ length: 25 }, (_, i) => new THREE.RingGeometry(0.05, 0.059, 40, 1, Math.PI / 2, -Math.max(0.001, (i / 24) * Math.PI * 2)));
+
+// ---------- HUD que acompaña la cabeza ----------
+const rig = new THREE.Group(); scene.add(rig);
+const pSalud = new H.PanelSalud(datosSalud), pEnergia = new H.PanelEnergia(datosEnergia);
+const pSub = new H.Subtitulo(), pMusica = new H.PanelMusica(datosMusica), pResp = new H.PanelRespuesta(), pArranque = new H.PanelArranque();
+for (const p of [pSalud, pEnergia, pSub, pMusica, pResp, pArranque]) { rig.add(p.grupo); p.visible = false; }
+const dock = new H.Dock(datosDock); scene.add(dock.grupo); dock.visible = false;
+const pArchivo = new H.PanelArchivo(() => estado.archivo); scene.add(pArchivo.grupo); pArchivo.visible = false;
+const pCalib = new H.PanelCalib(); scene.add(pCalib.grupo); pCalib.visible = false;
+const etiquetasMano = [new H.Etiqueta(), new H.Etiqueta()];
+const etiquetasDet = Array.from({ length: 6 }, () => { const e = new H.Etiqueta(); e.interactivo = false; return e; });
+for (const e of [...etiquetasMano, ...etiquetasDet]) { scene.add(e.grupo); e.visible = false; e.interactivo = false; }
+// marco de la detección señalada
+const marcosDet = manos.map(() => { const m = new THREE.LineSegments(geoCorchetes, new THREE.LineBasicMaterial({ color: 0x7ae6ff, transparent: true, depthTest: false, toneMapped: false })); m.renderOrder = 25; m.visible = false; scene.add(m); return m; });
+// vista de la cámara para calibrar
+const calibVista = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.36), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side: THREE.DoubleSide }));
+const calibAro = new THREE.Mesh(new THREE.RingGeometry(0.012, 0.017, 32), new THREE.MeshBasicMaterial({ color: 0x00e5ff, depthTest: false, toneMapped: false }));
+calibAro.renderOrder = 30; calibVista.add(calibAro); calibVista.visible = false; scene.add(calibVista);
+
+pSalud.alClic = null; pEnergia.alClic = null;
+pMusica.alClic = (id) => {
+  if (id === 'alternar') musica.alternar();
+  else if (id === 'siguiente') musica.siguiente();
+  else if (id === 'bajar') musica.volumen(-12);
+  else if (id === 'subir') musica.volumen(12);
+  else if (id === 'detener') musica.detener();
+};
+pResp.alClic = (id) => { if (id === 'cerrar') pResp.visible = false; };
+dock.alClic = (id) => accionDock(id);
+pArchivo.alClic = (id) => {
+  if (id === 'cerrar') pArchivo.visible = false;
+  else if (id === 'ant') { pArchivo.pagina = Math.max(0, pArchivo.pagina - 1); pArchivo.redibujar(); }
+  else if (id === 'sig') { pArchivo.pagina++; pArchivo.redibujar(); }
+  else if (id.startsWith('item:')) abrirDeArchivo(id.slice(5));
+};
+pCalib.alClic = (id) => {
+  const c = estado.calib;
+  if (id === 'izq') c.dx -= 0.006; else if (id === 'der') c.dx += 0.006;
+  else if (id === 'arr') c.dy -= 0.006; else if (id === 'aba') c.dy += 0.006;
+  else if (id === 'menos') c.esc *= 0.97; else if (id === 'mas') c.esc *= 1.03;
+  else if (id === 'reset') { c.dx = 0; c.dy = 0; c.esc = 1; }
+  else if (id === 'listo') { cerrarCalib(); }
+  guardar();
+  pCalib.info = `X ${(c.dx * 100).toFixed(1)} · Y ${(c.dy * 100).toFixed(1)} · ZOOM ${c.esc.toFixed(2)}`;
+  pCalib.redibujar();
+};
+
+// ---------- subtítulos ----------
+let subHasta = 0;
+function subtitulo(quien, txt, seg) {
+  if (!txt) return;
+  pSub.poner(quien === estado.nombre ? estado.nombre : quien, txt);
+  subHasta = app.t + (seg || clamp(txt.length * 0.075, 2.6, 10));
+  const d = $('subPortada');
+  if (d) { d.textContent = (quien === 'tu' ? 'Usted: ' : quien === 'sistema' ? '' : estado.nombre + ': ') + txt; d.hidden = false; clearTimeout(subtitulo.t); subtitulo.t = setTimeout(() => { d.hidden = true; }, (seg || 6) * 1000); }
+}
+audio.alHablar = (t) => subtitulo(estado.nombre, t);
+
+// ---------- datos de los paneles ----------
+function datosSistemas() {
+  const manosAct = manos.filter((m) => m.activa).length;
+  const s = [
+    { id: 'optica', nombre: 'ÓPTICA', ok: camara.ok ? (camara.viva ? 1 : 0.35) : 0, texto: camara.ok ? (camara.viva ? camara.ancho + '×' + camara.alto : 'SIN SEÑAL') : 'SIN CÁMARA' },
+    { id: 'detector', nombre: 'DETECTOR', ok: camara.detListo ? 1 : camara.detError ? 0 : 0.5, texto: camara.detListo ? 'LOCAL · ' + camara.det.length + ' OBJ' : camara.detError ? 'FALLA' : 'CARGANDO' },
+    { id: 'manos', nombre: 'MANOS', ok: app.modo === 'xr' ? manosAct / 2 : 1, texto: app.modo === 'xr' ? (manosAct === 2 ? 'DOS' : manosAct === 1 ? 'UNA' : 'SIN MANOS') : 'PANTALLA' },
+    { id: 'mapa', nombre: 'MAPA', ok: cuarto.hayDatos ? 1 : app.modo === 'xr' ? 0.45 : 1, texto: cuarto.hayDatos ? cuarto.cuenta + ' OBJETOS' : app.modo === 'xr' ? 'SIN SPACE SETUP' : '—' },
+    { id: 'oido', nombre: 'OÍDO', ok: voz.micOk ? (voz.oidoListo ? 1 : 0.6) : 0, texto: voz.micOk ? (app.oyendo ? 'OYENDO' : voz.oidoListo ? '«' + estado.nombre.toUpperCase() + '»' : 'CARGANDO') : 'SIN MICRÓFONO' },
+    { id: 'ia', nombre: 'NÚCLEO IA', ok: estado.clave ? (app.errorIA ? 0.4 : 1) : 0, texto: estado.clave ? (app.errorIA ? 'ERROR' : estado.modelo === 'listo' ? 'SONNET' : 'HAIKU') : 'SIN CLAVE' },
+  ];
+  return s;
+}
+function datosSalud() {
+  const s = datosSistemas();
+  const v = (id) => s.find((x) => x.id === id).ok;
+  const partes = { cabeza: (v('optica') + v('oido')) / 2, torso: v('ia'), brazos: v('manos'), piernas: (v('mapa') + v('detector')) / 2 };
+  const salud = s.reduce((a, x) => a + x.ok, 0) / s.length;
+  return { sistemas: s, partes, salud, nivelHist: app.nivelHist, oyendo: app.oyendo };
+}
+const dosDig = (n) => String(Math.floor(n)).padStart(2, '0');
+function datosEnergia() {
+  const b = app.bateria;
+  const sim = clamp(1 - (app.t - app.tInicio) / (3 * 3600), 0.05, 1);
+  const d = new Date();
+  const ses = app.t - app.tInicio;
+  return {
+    nivel: b.real ? b.nivel : sim, cargando: b.real && b.cargando, fuente: b.real ? 'VISOR' : 'SIMULADA',
+    hora: dosDig(d.getHours()) + ':' + dosDig(d.getMinutes()),
+    sesion: dosDig(ses / 3600) + ':' + dosDig((ses / 60) % 60) + ':' + dosDig(ses % 60),
+    fps: Math.round(app.fps),
+    ia: app.uso.consultas + ' CONSULTAS · ' + (app.uso.tokens / 1000).toFixed(1) + 'K TOK',
+    musica: musica.modo === 'sonando' ? musica.titulo : '',
+  };
+}
+function datosMusica() {
+  const est = { buscando: 'BUSCANDO…', sonando: musica.fuente === 'radio' ? 'RADIO EN VIVO' : 'REPRODUCIENDO', pausa: 'EN PAUSA', error: 'SIN RESULTADO', parado: '' }[musica.modo] || '';
+  return { estado: est + (musica.modo === 'sonando' || musica.modo === 'pausa' ? ' · VOL ' + estado.volMusica : ''), titulo: musica.titulo, modo: musica.modo };
+}
+function datosDock() {
+  const est = app.procesando ? 'PROCESANDO' : app.oyendo ? 'OYENDO' : voz.ventanaHasta > performance.now() / 1000 ? 'LE ESCUCHO' : voz.micOk ? 'DIGA «' + estado.nombre.toUpperCase() + '»' : 'SIN MICRÓFONO';
+  return { nombre: estado.nombre, estado: est, colorEstado: app.oyendo || app.procesando ? H.COL.verde : H.COL.tenue, hud: estado.hud, musica: musica.modo === 'sonando' };
+}
+
+// ================================================================
+//  FICHAS (lo que Jarvis le dice de cada objeto)
+// ================================================================
+const fichas = [];
+class Ficha {
+  constructor(o) {
+    Object.assign(this, { modo: 'señalar', etiquetaLocal: '', scoreLocal: 0, etiquetaCuarto: '', dist: 0, mano: null, sinCamara: false }, o);
+    this.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    this.ancla = o.ancla.clone();
+    this.estado = 'escaneando'; this.datos = {}; this.vista = 'ficha'; this.pregunta = null; this.respuestas = {};
+    this.nombreIA = estado.nombre; this.tCreada = app.t; this.t = 0; this.sucio = true; this.tDibujo = 0;
+    this.minimizada = false; this.siguiendo = this.modo === 'tomar'; this.tSoltada = 0;
+    this.tarjeta = new H.Tarjeta(this); this.tarjeta.alClic = (id) => accionFicha(this, id);
+    this.etq = new H.Etiqueta(); this.etq.alClic = () => this.expandir(); this.etq.visible = false;
+    this.linea = new THREE.Mesh(geoBarra, matLinea); this.linea.renderOrder = 9;
+    this.punto = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), new THREE.MeshBasicMaterial({ color: 0x7ae6ff, toneMapped: false }));
+    this.fx = new THREE.Group();
+    this.fxCorchetes = new THREE.LineSegments(geoCorchetes, new THREE.LineBasicMaterial({ color: 0x7ae6ff, transparent: true, depthTest: false, toneMapped: false }));
+    this.fxAro = new THREE.Mesh(new THREE.RingGeometry(0.48, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x48b8ff, transparent: true, depthTest: false, toneMapped: false, side: THREE.DoubleSide }));
+    this.fx.add(this.fxCorchetes, this.fxAro); this.fx.renderOrder = 26;
+    this.pos = this.#destino().clone();
+    this.tarjeta.grupo.position.copy(this.pos);
+    this.tarjeta.grupo.scale.setScalar(0.05);
+    scene.add(this.tarjeta.grupo, this.etq.grupo, this.linea, this.punto, this.fx);
+    fichas.push(this);
+    limitarAbiertas(this);
+  }
+  cargarMini(dataUrl) { const im = new Image(); im.onload = () => { this.sucio = true; }; im.src = dataUrl; this.imgMini = im; this.mini = dataUrl; }
+  fallar(msg) { this.estado = 'error'; this.error = msg; this.sucio = true; }
+  minimizar() { this.minimizada = true; this.tarjeta.visible = false; this.etq.visible = true; this.sucio = true; }
+  expandir() { this.minimizada = false; this.tarjeta.visible = true; this.etq.visible = false; this.tarjeta.grupo.scale.setScalar(0.3); limitarAbiertas(this); audio.sonido('panel'); }
+  cerrar() {
+    scene.remove(this.tarjeta.grupo, this.etq.grupo, this.linea, this.punto, this.fx);
+    this.tarjeta.liberar(); this.etq.liberar();
+    const i = fichas.indexOf(this); if (i >= 0) fichas.splice(i, 1);
+  }
+  #destino() {
+    const d = new THREE.Vector3();
+    if (app.modo === '2d') {
+      const { hw, hh } = vista2d();
+      const s = clamp((hw * 2 * 0.62) / 0.54, 0.35, 1);
+      this.tarjeta.grupo.userData.esc2d = s;
+      return d.set(hw - 0.27 * s - 0.012, -hh + 0.175 * s + 0.06, -0.9).add(cam.position);
+    }
+    const haciaCabeza = _v1.copy(posCabeza).sub(this.ancla);
+    const dist = haciaCabeza.length(); haciaCabeza.normalize();
+    if (this.modo === 'tomar') {
+      const lado = this.mano?.lado === 'left' ? -1 : 1;
+      d.copy(this.ancla).addScaledVector(ARRIBA, 0.19).addScaledVector(derecha, 0.17 * lado).addScaledVector(haciaCabeza, 0.03);
+      d.y = Math.max(d.y, posCabeza.y - 0.16);
+      return d;
+    }
+    if (this.modo === 'archivo' || this.modo === 'voz') return d.copy(this.ancla);
+    if (dist < 1.4) d.copy(this.ancla).addScaledVector(ARRIBA, 0.26).addScaledVector(derecha, 0.34).addScaledVector(haciaCabeza, 0.14);
+    else d.copy(posCabeza).addScaledVector(haciaCabeza, -1.15).addScaledVector(derecha, 0.3).addScaledVector(ARRIBA, 0.08);
+    // que no quede muy abajo: así no hay que agachar la cabeza para leerla
+    d.y = Math.max(d.y, posCabeza.y - 0.1);
+    return d;
+  }
+  tick(dt) {
+    this.t += dt; this.tarjeta.t = this.t;
+    // la ficha de un objeto en la mano sigue a la mano mientras lo sostiene
+    if (this.siguiendo && this.mano?.activa) {
+      if (this.mano.agarre) { this.ancla.lerp(this.mano.palma, 1 - Math.exp(-dt * 12)); this.tSoltada = 0; }
+      else if ((this.tSoltada += dt) > 1.5) this.siguiendo = false;
+    }
+    const cargando = this.estado === 'escaneando' || this.estado === 'cargando';
+    // efecto de escaneo en el objeto
+    this.fx.visible = cargando && app.modo === 'xr';
+    if (this.fx.visible) {
+      const d = this.ancla.distanceTo(posCabeza), s = clamp(0.09 * d + 0.06, 0.08, 0.3) * (1 + 0.12 * Math.sin(this.t * 6));
+      this.fx.position.copy(this.ancla); this.fx.lookAt(posCabeza);
+      this.fxCorchetes.scale.setScalar(s); this.fxCorchetes.rotation.z = Math.sin(this.t * 1.5) * 0.25;
+      const k = (this.t * 1.4) % 1; this.fxAro.scale.setScalar(s * (0.3 + k)); this.fxAro.material.opacity = 0.8 * (1 - k);
+    }
+    // posición y orientación de la tarjeta
+    const dest = this.#destino();
+    this.pos.lerp(dest, 1 - Math.exp(-dt * (this.siguiendo ? 14 : 6)));
+    const g = this.tarjeta.grupo;
+    g.position.copy(this.pos);
+    if (app.modo === '2d') g.quaternion.copy(cam.quaternion);
+    else { _q1.copy(g.quaternion); g.lookAt(posCabeza); g.quaternion.copy(_q1.slerp(g.quaternion, 1 - Math.exp(-dt * 8))); }
+    const escObj = app.modo === '2d' ? (g.userData.esc2d || 1) : clamp(this.pos.distanceTo(posCabeza) * 0.95, 0.42, 1.35);
+    g.scale.setScalar(THREE.MathUtils.lerp(g.scale.x, this.minimizada ? 0.01 : escObj, 1 - Math.exp(-dt * 10)));
+    // línea guía de la tarjeta al objeto
+    const ver = !this.minimizada && app.modo === 'xr';
+    this.linea.visible = ver; this.punto.visible = app.modo === 'xr';
+    this.punto.position.copy(this.ancla);
+    if (ver) {
+      let mejor = null, dmin = Infinity;
+      for (const [x, y] of [[-0.27, -0.175], [0.27, -0.175], [-0.27, 0.175], [0.27, 0.175], [0, -0.175]]) {
+        const p = g.localToWorld(_v2.set(x, y, 0)); const dd = p.distanceTo(this.ancla);
+        if (dd < dmin) { dmin = dd; mejor = p.clone(); }
+      }
+      barra(this.linea, this.ancla, mejor);
+    }
+    // etiqueta minimizada
+    if (this.minimizada) {
+      const e = this.etq;
+      e.poner(this.datos.nombre || this.etiquetaLocal || 'Objeto', this.estado === 'listo' ? 'TOQUE PARA ABRIR' : this.estado === 'error' ? 'ERROR' : 'ANALIZANDO…');
+      e.grupo.position.copy(this.ancla).addScaledVector(ARRIBA, 0.06);
+      e.grupo.lookAt(posCabeza);
+      e.grupo.scale.setScalar(clamp(this.ancla.distanceTo(posCabeza) * 0.8, 0.45, 2));
+    }
+    // redibujo (más seguido mientras carga)
+    if (!this.minimizada && (this.sucio || (cargando && this.t - this.tDibujo > 0.1) || (this.vista === 'pregunta' && this.pregunta?.estado === 'cargando' && this.t - this.tDibujo > 0.15))) {
+      this.sucio = false; this.tDibujo = this.t; this.tarjeta.redibujar();
+    }
+  }
+}
+function limitarAbiertas(nueva) {
+  const abiertas = fichas.filter((f) => !f.minimizada && f !== nueva);
+  while (abiertas.length >= 2) abiertas.shift().minimizar();
+}
+function cerrarTodo() { for (const f of [...fichas]) f.cerrar(); pResp.visible = false; pArchivo.visible = false; }
+
+async function accionFicha(f, id) {
+  if (id === 'cerrar') { f.cerrar(); return; }
+  if (id === 'abrir') { f.expandir(); return; }
+  if (id === 'ficha') { f.vista = 'ficha'; f.sucio = true; return; }
+  if (id === 'modelo') { if (f.datos.modelo) mostrarModelo(f.datos.modelo, f); else subtitulo('sistema', f.estado === 'listo' ? 'Este análisis no trajo modelo 3D.' : 'El modelo 3D aún se está construyendo.'); return; }
+  if (IA.PREGUNTAS[id]) preguntarFicha(f, id);
+}
+
+async function preguntarFicha(f, id) {
+  const P = IA.PREGUNTAS[id];
+  f.vista = 'pregunta';
+  if (f.respuestas[id]) { f.pregunta = f.respuestas[id]; f.sucio = true; return; }
+  if (!estado.clave) { frase('sinclave'); return; }
+  if (!f.datos.nombre) { subtitulo('sistema', 'Espere a que termine el análisis.'); return; }
+  const q = { id, titulo: P.titulo, respuesta: '', estado: 'cargando' };
+  f.pregunta = q; f.respuestas[id] = q; f.sucio = true;
+  app.uso.consultas++;
+  try {
+    const t = await IA.preguntarSobre({ clave: estado.clave, modelo: idModelo(), img64: f.img64, ficha: f.datos, pregunta: P.texto, nombre: estado.nombre, onTexto: (x) => { q.respuesta = IA.leerRespuesta(x).respuesta; f.sucio = true; }, onUso: alUso });
+    const r = IA.leerRespuesta(t);
+    q.respuesta = r.respuesta; q.estado = 'listo'; f.sucio = true;
+    voz.decir(r.voz || r.respuesta);
+  } catch (e) {
+    q.respuesta = e.message; q.estado = 'error'; delete f.respuestas[id]; f.sucio = true; audio.sonido('error');
+  }
+}
+
+function archivar(f) {
+  if (!f.datos?.nombre) return;
+  const d = f.datos;
+  const it = { id: f.id, t: Date.now(), nombre: d.nombre, tipo: d.tipo, medidas: d.medidas, datos: d.datos, curioso: d.curioso, cuidado: d.cuidado, modelo: d.modelo, mini: f.mini || '' };
+  estado.archivo.unshift(it);
+  if (estado.archivo.length > 60) estado.archivo.length = 60;
+  guardar();
+  if (pArchivo.visible) pArchivo.redibujar();
+}
+
+function enFrente(dist = 0.85, lado = 0, alto = -0.05) {
+  if (app.modo === '2d') return new THREE.Vector3(lado * 0.3, alto, -0.9).add(cam.position);
+  return posCabeza.clone().addScaledVector(adelanteHoriz(), dist).addScaledVector(derecha, lado).addScaledVector(ARRIBA, alto);
+}
+
+function abrirDeArchivo(id) {
+  const it = estado.archivo.find((a) => a.id === id);
+  if (!it) return;
+  pArchivo.visible = false;
+  const f = new Ficha({ modo: 'archivo', ancla: enFrente(0.85, 0.1, 0) });
+  f.datos = { nombre: it.nombre, tipo: it.tipo, medidas: it.medidas, datos: it.datos || [], curioso: it.curioso, cuidado: it.cuidado, modelo: it.modelo };
+  f.estado = 'listo';
+  if (it.mini) f.cargarMini(it.mini);
+  if (it.modelo) mostrarModelo(it.modelo, f);
+}
+
+// ================================================================
+//  ANÁLISIS
+// ================================================================
+function fueraDeVista(pr) { return !pr || pr.u < 0.02 || pr.u > 0.98 || pr.v < 0.02 || pr.v > 0.98; }
+
+function analizarSenalado(o) {
+  // ¿ya hay una ficha de ese mismo lugar? se reabre sin gastar tokens
+  const previa = fichas.find((f) => f.modo === 'señalar' && f.estado !== 'error' && f.ancla.distanceTo(o.punto) < 0.18 && app.t - f.tCreada < 600);
+  if (previa) { previa.expandir(); previa.sucio = true; audio.sonido('fijar'); return previa; }
+  const pr = o.uv || (camara.ok ? camara.proyectar(o.punto, cabeza) : null);
+  if (camara.ok && fueraDeVista(pr)) { frase('nover'); subtitulo('sistema', 'Gire la cabeza hacia el objeto.'); return null; }
+  audio.sonido('fijar');
+  const f = new Ficha({ modo: 'señalar', ancla: o.punto, mano: o.mano || null, etiquetaLocal: o.det?.es || '', scoreLocal: o.det?.score || 0, etiquetaCuarto: o.item?.etiqueta || '', dist: o.dist || 0, sinCamara: !camara.ok });
+  const cap = camara.ok ? camara.capturar(pr.u, pr.v) : null;
+  const medida = o.det && pr ? camara.medida(o.det, pr.z) : o.item ? 'según el mapa del cuarto: ' + cuarto.medidas(o.item) : '';
+  correrAnalisis(f, cap, { modo: 'señalar', medida });
+  return f;
+}
+
+function analizarTomado(h, det, pr) {
+  if (det) {
+    const previa = fichas.find((f) => f.modo === 'tomar' && f.etiquetaLocal === det.es && f.estado === 'listo' && app.t - f.tCreada < 120);
+    if (previa) { previa.mano = h; previa.ancla.copy(h.palma); previa.siguiendo = true; previa.expandir(); return previa; }
+  }
+  if (camara.ok && fueraDeVista(pr)) { frase('nover'); subtitulo('sistema', 'Acerque el objeto a su vista.'); return null; }
+  audio.sonido('fijar');
+  const f = new Ficha({ modo: 'tomar', ancla: h.palma, mano: h, etiquetaLocal: det?.es || '', scoreLocal: det?.score || 0, dist: posCabeza.distanceTo(h.palma), sinCamara: !camara.ok });
+  const cap = camara.ok ? camara.capturar(pr.u, pr.v, { radio: 0.09 }) : null;
+  correrAnalisis(f, cap, { modo: 'tomar', mano: h.lado, medida: det && pr ? camara.medida(det, pr.z) : '' });
+  return f;
+}
+
+async function correrAnalisis(f, cap, extra) {
+  if (cap) { f.img64 = cap.img64; f.cargarMini(cap.mini); }
+  if (!estado.clave) {
+    f.datos = { nombre: f.etiquetaLocal || f.etiquetaCuarto || 'Objeto', tipo: 'Detección local (sin IA)' };
+    f.fallar('Falta su clave de Claude Console: póngala en la portada para el análisis completo.');
+    frase('sinclave');
+    return;
+  }
+  f.estado = 'cargando'; f.sucio = true;
+  audio.sonido('escaneo');
+  frase(['an1', 'an2', 'an3'][app.kClip++ % 3]);
+  app.uso.consultas++;
+  try {
+    const texto = await IA.analizar({
+      clave: estado.clave, modelo: idModelo(), nombre: estado.nombre, img64: cap?.img64, modo: extra.modo, mano: extra.mano,
+      etiquetaLocal: f.etiquetaLocal, etiquetaCuarto: f.etiquetaCuarto, dist: f.dist, medida: extra.medida,
+      onTexto: (t) => { f.datos = IA.leerFicha(t); f.sucio = true; }, onUso: alUso,
+    });
+    f.datos = IA.leerFicha(texto, true);
+    if (!f.datos.nombre) throw new Error('La respuesta llegó incompleta. Intente otra vez.');
+    f.estado = 'listo'; f.sucio = true; app.errorIA = false;
+    audio.sonido('listo');
+    voz.decir(f.datos.voz || f.datos.nombre);
+    if (f.datos.modelo) mostrarModelo(f.datos.modelo, f);
+    archivar(f);
+    app.ultimaFicha = f;
+  } catch (e) {
+    f.fallar(e.message); app.errorIA = true; audio.sonido('error');
+    frase(/conexi|internet/i.test(e.message) ? 'sinred' : 'error');
+  }
+}
+
+function analizarPorVoz() {
+  if (app.modo === 'portada') { frase('entrar'); return; }
+  if (app.modo === '2d') { const det = camara.buscar(0.5, 0.5); analizarSenalado({ punto: enFrente(), dist: 1, uv: { u: 0.5, v: 0.5, z: 1 }, det }); return; }
+  const hA = manos.find((h) => h.activa && h.agarre);
+  if (hA) { const pr = camara.ok ? camara.proyectar(hA.palma, cabeza) : null; analizarTomado(hA, pr ? camara.buscar(pr.u, pr.v, { sinPersonas: true, margen: 0.06 }) : null, pr); return; }
+  const hR = manos.find((h) => h.activa && !h.cercaDe && h.objetivo && (h.objetivo.tipo === 'mundo' || h.objetivo.tipo === 'aire'));
+  if (hR) { const o = hR.objetivo; analizarSenalado({ punto: o.punto, dist: o.dist, item: o.item, det: o.det, uv: o.uv, mano: hR }); return; }
+  const w = cuarto.lanzar(posCabeza, adelante, 6);
+  const punto = w ? w.punto : posCabeza.clone().addScaledVector(adelante, 1.2);
+  const pr = camara.ok ? camara.proyectar(punto, cabeza) : null;
+  analizarSenalado({ punto, dist: w ? w.dist : 1.2, item: w?.item, det: pr ? camara.buscar(pr.u, pr.v) : null, uv: pr });
+}
+
+// ================================================================
+//  MODELO 3D (se agarra, gira y escala con las manos)
+// ================================================================
+let modelo = null;
+function mostrarModelo(spec, ficha) {
+  quitarModelo();
+  let g;
+  try { g = IA.construirModelo(spec); } catch (e) { subtitulo('sistema', 'No pude armar el modelo 3D.'); return; }
+  const r = g.userData.radio;
+  const escAjuste = clamp(0.11 / r, 0.02, 8);
+  const m = { grupo: g, spec, ficha, r, esc: 0.001, escObj: escAjuste, escAjuste, girando: true, holo: false, agarres: [], dos: null, t: 0, tDibujo: 0, ultimoTexto: '' };
+  m.controles = new H.ControlesModelo(() => datosModelo());
+  m.controles.alClic = (id) => accionModelo(id);
+  g.position.copy(app.modo === '2d' ? new THREE.Vector3(-vista2d().hw * 0.42, 0.02, -0.9).add(cam.position) : posCabeza.clone().addScaledVector(adelanteHoriz(), 0.52).addScaledVector(ARRIBA, -0.07).addScaledVector(derecha, -0.14));
+  g.scale.setScalar(0.001);
+  IA.modoModelo(g, 'holo'); // aparece como holograma y se «materializa»
+  scene.add(g, m.controles.grupo);
+  modelo = m;
+  m.controles.redibujar();
+  audio.sonido('panel');
+}
+function quitarModelo() {
+  if (!modelo) return;
+  for (const h of manos) if (h.agarrando) h.agarrando = null;
+  scene.remove(modelo.grupo, modelo.controles.grupo);
+  IA.liberarModelo(modelo.grupo);
+  modelo.controles.liberar();
+  modelo = null;
+}
+function escalaTexto(e) {
+  if (Math.abs(e - 1) < 0.03) return 'TAMAÑO REAL';
+  return e < 1 ? 'ESCALA 1:' + (1 / e).toFixed(e > 0.2 ? 1 : 0) : 'ESCALA ' + e.toFixed(1) + ':1';
+}
+function datosModelo() {
+  const m = modelo; if (!m) return { titulo: '', sub: '' };
+  const dim = m.spec.dim && m.spec.dim.length === 3 ? m.spec.dim.map((v) => (v < 10 ? v.toFixed(1) : Math.round(v))).join(' × ') + ' cm' : '';
+  return { titulo: m.ficha?.datos?.nombre || 'Modelo 3D', sub: [dim, escalaTexto(m.esc)].filter(Boolean).join(' · '), esReal: Math.abs(m.esc - 1) < 0.03, holo: m.holo, girando: m.girando };
+}
+function accionModelo(id) {
+  const m = modelo; if (!m) return;
+  if (id === 'real') {
+    m.escObj = 1; m.dos = null;
+    if (app.modo === 'xr' && m.r > 0.2) m.grupo.position.copy(posCabeza).addScaledVector(adelanteHoriz(), 0.55 + m.r).addScaledVector(ARRIBA, -0.25);
+  } else if (id === 'ajustar') {
+    m.escObj = m.escAjuste;
+    if (app.modo === 'xr') m.grupo.position.copy(posCabeza).addScaledVector(adelanteHoriz(), 0.52).addScaledVector(ARRIBA, -0.07);
+  } else if (id === 'holo') { m.holo = !m.holo; IA.modoModelo(m.grupo, m.holo ? 'holo' : 'color'); }
+  else if (id === 'girar') m.girando = !m.girando;
+  else if (id === 'cerrar') { quitarModelo(); return; }
+  m.controles.redibujar();
+}
+function anclaMano(h) {
+  return h.agarrando.tipo === 'cerca' ? h.puntoPellizco : _v2.copy(h.rayoOrigen).addScaledVector(h.rayoDir, h.agarrando.dist);
+}
+function agarrarModelo(h, tipo, dist, sinSonido) {
+  if (!modelo) return;
+  h.agarrando = { tipo, dist: dist || 0 };
+  const a = anclaMano(h).clone();
+  const inv = h.quatMuneca.clone().invert();
+  h.agarrando.offPos = modelo.grupo.position.clone().sub(a).applyQuaternion(inv);
+  h.agarrando.offRot = inv.multiply(modelo.grupo.quaternion);
+  if (!modelo.agarres.includes(h)) modelo.agarres.push(h);
+  modelo.girando = false; modelo.dos = null;
+  if (!sinSonido) audio.sonido('agarre');
+  modelo.controles.redibujar();
+}
+function soltarModelo(h) {
+  if (!h.agarrando) return;
+  h.agarrando = null;
+  if (modelo) {
+    modelo.agarres = modelo.agarres.filter((x) => x !== h);
+    modelo.dos = null;
+    if (modelo.agarres.length === 1) { const o = modelo.agarres[0]; agarrarModelo(o, o.agarrando.tipo, o.agarrando.dist, true); }
+  }
+  audio.sonido('soltar');
+}
+function actualizarModelo(dt) {
+  const m = modelo; if (!m) return;
+  m.t += dt;
+  if (m.t > 0.9 && m.t - dt <= 0.9 && !m.holo) IA.modoModelo(m.grupo, 'color');
+  const g = m.grupo;
+  if (m.agarres.length === 1) {
+    const h = m.agarres[0];
+    const a = anclaMano(h);
+    const pos = _v1.copy(h.agarrando.offPos).applyQuaternion(h.quatMuneca).add(a);
+    g.position.lerp(pos, 0.6);
+    _q1.copy(h.quatMuneca).multiply(h.agarrando.offRot);
+    g.quaternion.slerp(_q1, 0.6);
+  } else if (m.agarres.length === 2) {
+    const [a, b] = m.agarres;
+    const p1 = anclaMano(a).clone(), p2 = anclaMano(b).clone();
+    const v = p2.clone().sub(p1), d = Math.max(0.01, v.length()), mid = p1.clone().add(p2).multiplyScalar(0.5);
+    if (!m.dos) m.dos = { v0: v.clone().normalize(), d0: d, esc0: m.esc, q0: g.quaternion.clone(), off: g.position.clone().sub(mid) };
+    const qd = new THREE.Quaternion().setFromUnitVectors(m.dos.v0, v.clone().normalize());
+    const s = d / m.dos.d0;
+    m.escObj = clamp(m.dos.esc0 * s, 0.02, 12); m.esc = m.escObj;
+    g.quaternion.copy(qd).multiply(m.dos.q0);
+    g.position.copy(m.dos.off).applyQuaternion(qd).multiplyScalar(s).add(mid);
+  } else if (m.girando) g.rotateOnWorldAxis(ARRIBA, dt * 0.55);
+  if (m.agarres.length < 2) m.esc = THREE.MathUtils.lerp(m.esc, m.escObj, 1 - Math.exp(-dt * 7));
+  g.scale.setScalar(Math.max(0.001, m.esc));
+  // controles debajo del modelo, mirando al usuario
+  const c = m.controles.grupo;
+  c.position.copy(g.position).addScaledVector(ARRIBA, -(m.r * m.esc + 0.075));
+  if (app.modo === '2d') { c.quaternion.copy(cam.quaternion); c.scale.setScalar(clamp(vista2d().hw * 2 * 0.5 / 0.4, 0.3, 1)); }
+  else { c.lookAt(posCabeza); c.scale.setScalar(clamp(c.position.distanceTo(posCabeza) * 1.3, 0.55, 1.6)); }
+  const txt = JSON.stringify(datosModelo());
+  if (txt !== m.ultimoTexto && m.t - m.tDibujo > 0.2) { m.ultimoTexto = txt; m.tDibujo = m.t; m.controles.redibujar(); }
+}
+
+// ================================================================
+//  MANOS: rayos, botones con el dedo, pellizco, agarre
+// ================================================================
+function panelesInteractivos() {
+  const L = [];
+  const add = (p) => { if (p && p.interactivo && p.visible && p.grupo.parent && esVisible(p.grupo)) L.push(p.mesh); };
+  for (const f of fichas) { if (!f.minimizada) add(f.tarjeta); else add(f.etq); }
+  add(dock); add(pArchivo); add(pCalib); add(pMusica); add(pResp);
+  if (modelo) add(modelo.controles);
+  return L;
+}
+function esVisible(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
+
+function buscarPoke(h, mallas) {
+  let mejor = null;
+  for (const m of mallas) {
+    const p = m.userData.panel;
+    const loc = m.worldToLocal(_v1.copy(h.indice));
+    if (Math.abs(loc.x) > p.ancho / 2 + 0.02 || Math.abs(loc.y) > p.alto / 2 + 0.02) continue;
+    if (loc.z < -0.04 || loc.z > 0.1) continue;
+    if (!mejor || Math.abs(loc.z) < Math.abs(mejor.z)) mejor = { panel: p, malla: m, z: loc.z, x: loc.x, y: loc.y, boton: p.botonEnLocal(loc.x, loc.y) };
+  }
+  return mejor;
+}
+
+function objetivoRayo(h, mallas) {
+  rc.set(h.rayoOrigen, h.rayoDir); rc.far = 10;
+  let mejor = null;
+  const hits = mallas.length ? rc.intersectObjects(mallas, false) : [];
+  if (hits.length) { const x = hits[0]; const p = x.object.userData.panel; mejor = { tipo: 'panel', panel: p, boton: x.uv ? p.botonEnUV(x.uv) : null, punto: x.point, dist: x.distance }; }
+  if (modelo) {
+    const c = modelo.grupo.position, r = modelo.r * modelo.esc + 0.02;
+    const t = _v1.copy(c).sub(h.rayoOrigen).dot(h.rayoDir);
+    if (t > 0) {
+      const dd = _v2.copy(h.rayoOrigen).addScaledVector(h.rayoDir, t).distanceTo(c);
+      if (dd < r && (!mejor || t < mejor.dist)) mejor = { tipo: 'modelo', punto: _v2.clone(), dist: t };
+    }
+  }
+  if (!mejor) {
+    const w = cuarto.lanzar(h.rayoOrigen, h.rayoDir, 8);
+    mejor = w ? { tipo: 'mundo', ...w } : { tipo: 'aire', punto: h.rayoOrigen.clone().addScaledVector(h.rayoDir, 1.2), dist: 1.2 };
+    const pr = camara.ok ? camara.proyectar(mejor.punto, cabeza) : null;
+    mejor.uv = pr;
+    mejor.det = pr && !fueraDeVista(pr) ? camara.buscar(pr.u, pr.v) : null;
+  }
+  return mejor;
+}
+
+const hoverPrevio = new Map();
+function interaccionManos(dt) {
+  const mallas = panelesInteractivos();
+  const hovers = new Map();
+  let resaltado = null;
+  for (const h of manos) {
+    const etq = etiquetasMano[h.i], marco = marcosDet[h.i];
+    etq.visible = false; marco.visible = false;
+    if (!h.activa) { h.ocultarTodo(); soltarModelo(h); h.objetivo = null; continue; }
+    if (app.arrancando) { h.ocultarTodo(); h.objetivo = null; continue; }
+    // 1) dedo cerca de un panel: se toca como pantalla
+    const poke = h.agarrando ? null : buscarPoke(h, mallas);
+    h.cercaDe = poke;
+    if (poke) {
+      h.ocultarRayo(); h.progreso.visible = false;
+      h.punta.visible = true;
+      h.punta.position.copy(poke.malla.localToWorld(_v1.set(poke.x, poke.y, 0.001)));
+      h.punta.quaternion.copy(poke.malla.getWorldQuaternion(_q1));
+      h.punta.scale.setScalar(1 + clamp(poke.z, 0, 0.08) * 25);
+      if (poke.boton) hovers.set(poke.panel, poke.boton.id);
+      // solo cuenta si el dedo llega por delante del panel (al pasar la mano por detrás no se pica nada)
+      if (poke.z > 0.02) h.pokeArmado = poke.panel;
+      if (poke.z < 0.008 && !h.pokeActivo && h.pokeArmado === poke.panel) {
+        h.pokeActivo = true; h.pokeArmado = null;
+        if (poke.boton) clic(poke.panel, poke.boton.id);
+      }
+      if (poke.z > 0.025) h.pokeActivo = false;
+      continue;
+    }
+    h.punta.visible = false; h.pokeActivo = false; h.pokeArmado = null;
+    // 2) sosteniendo el modelo 3D
+    if (h.agarrando) {
+      if (!h.pellizco) { soltarModelo(h); }
+      else {
+        if (h.agarrando.tipo === 'lejos') h.mostrarRayo(h.agarrando.dist, anclaMano(h), null, posCabeza, true); else h.ocultarRayo();
+        continue;
+      }
+    }
+    // 3) agarrando un objeto real
+    if (h.agarre && !h.pellizco) { procesarAgarre(h, dt); h.ocultarRayo(); continue; }
+    h.progreso.visible = false;
+    // 4) rayo (con la mano abajo y apuntando al suelo no se muestra: así no estorba ni pellizca por accidente)
+    if (h.rayoDir.y < -0.6 && posCabeza.y - h.rayoOrigen.y > 0.35) { h.ocultarRayo(); h.objetivo = null; continue; }
+    // la mano que sostiene el menú en la palma tampoco apunta
+    if (dock.visible && h.lado === 'left') { h.ocultarRayo(); h.objetivo = null; continue; }
+    const o = objetivoRayo(h, mallas);
+    h.objetivo = o;
+    const fuerte = o.tipo === 'panel' ? !!o.boton : o.tipo === 'modelo' || !!o.det || !!o.item?.etiqueta;
+    h.mostrarRayo(o.dist, o.punto, o.normal || null, posCabeza, fuerte);
+    if (o.tipo === 'panel' && o.boton) hovers.set(o.panel, o.boton.id);
+    if (o.tipo === 'mundo' || o.tipo === 'aire') {
+      if (o.item && !o.item.global && !o.item.superficie && !resaltado) resaltado = o.item;
+      const titulo = o.det ? o.det.es : o.item?.etiqueta || '';
+      if (titulo && !app.calibrando) {
+        const sub = o.det ? Math.round(o.det.score * 100) + '% · ' + o.dist.toFixed(1) + ' m · PELLIZQUE = ANALIZAR' : (cuarto.medidas(o.item) || o.dist.toFixed(1) + ' m') + ' · PELLIZQUE';
+        etq.poner(titulo, sub);
+        etq.visible = true;
+        const esc = clamp(o.dist * 0.85, 0.5, 2.2);
+        etq.grupo.position.copy(o.punto).addScaledVector(ARRIBA, 0.05 * esc + 0.02).addScaledVector(_v1.copy(posCabeza).sub(o.punto).normalize(), 0.04);
+        etq.grupo.lookAt(posCabeza); etq.grupo.scale.setScalar(esc);
+      }
+      if (o.det && o.uv) marcoDeteccion(marco, o.det, o.uv.z);
+    }
+    // 5) pellizco
+    if (h.inicioPellizco) alPellizcar(h, o);
+  }
+  cuarto.resaltar(resaltado);
+  // hover de botones (uno por panel)
+  for (const [p] of hoverPrevio) if (!hovers.has(p)) p.ponerHover(null);
+  for (const [p, id] of hovers) p.ponerHover(id);
+  hoverPrevio.clear(); for (const [p, id] of hovers) hoverPrevio.set(p, id);
+}
+
+function marcoDeteccion(marco, d, prof) {
+  const c = camara.desproyectar(d.x + d.w / 2, d.y + d.h / 2, prof, cabeza);
+  const w = (d.w / camara.fx()) * prof, hh = (d.h / camara.fy()) * prof;
+  marco.position.copy(c);
+  marco.quaternion.copy(quatCabeza);
+  marco.scale.set(Math.max(0.02, w), Math.max(0.02, hh), 1);
+  marco.visible = true;
+}
+
+function alPellizcar(h, o) {
+  if (modelo && h.puntoPellizco.distanceTo(modelo.grupo.position) < modelo.r * modelo.esc + 0.035) { agarrarModelo(h, 'cerca'); return; }
+  if (!o) return;
+  if (o.tipo === 'panel') { if (o.boton) clic(o.panel, o.boton.id); return; }
+  if (o.tipo === 'modelo') { agarrarModelo(h, 'lejos', o.dist); return; }
+  if (app.calibrando) { app.calibPunto = o.punto.clone(); audio.sonido('fijar'); return; }
+  analizarSenalado({ punto: o.punto, dist: o.dist, item: o.item, det: o.det, uv: o.uv, mano: h });
+}
+
+function procesarAgarre(h, dt) {
+  const pr = camara.ok ? camara.proyectar(h.palma, cabeza) : null;
+  const det = pr && !fueraDeVista(pr) ? camara.buscar(pr.u, pr.v, { sinPersonas: true, margen: 0.06 }) : null;
+  const etq = etiquetasMano[h.i];
+  if (h.tAgarre > 0.12) {
+    etq.poner(det ? det.es : 'Objeto en la mano', h.agarreDisparado ? 'ANALIZADO' : estado.autoTomar ? 'SOSTENGA PARA ANALIZAR' : 'DIGA «' + estado.nombre.toUpperCase() + ', ¿QUÉ ES ESTO?»');
+    etq.visible = true;
+    etq.grupo.position.copy(h.palma).addScaledVector(ARRIBA, 0.12).addScaledVector(_v1.copy(posCabeza).sub(h.palma).normalize(), 0.05);
+    etq.grupo.lookAt(posCabeza); etq.grupo.scale.setScalar(0.6);
+    if (det && pr) marcoDeteccion(marcosDet[h.i], det, pr.z);
+  }
+  const prog = clamp(h.tAgarre / 0.9, 0, 1);
+  h.progreso.visible = estado.autoTomar && !h.agarreDisparado && h.tAgarre > 0.12;
+  if (h.progreso.visible) {
+    h.progreso.geometry = geosProgreso[Math.round(prog * 24)];
+    h.progreso.position.copy(h.palma).addScaledVector(h.normalPalma, -0.02);
+    h.progreso.lookAt(posCabeza);
+  }
+  if (estado.autoTomar && h.tAgarre >= 0.9 && !h.agarreDisparado) {
+    h.agarreDisparado = true; h.progreso.visible = false;
+    analizarTomado(h, det, pr);
+  }
+}
+
+function clic(panel, id) {
+  audio.sonido('clic');
+  try { panel.alClic?.(id); } catch (e) { console.error(e); }
+}
+
+// ================================================================
+//  DOCK, ARCHIVO, CALIBRACIÓN, HUD
+// ================================================================
+function accionDock(id) {
+  if (id === 'hablar') { voz.escucharSin(8); audio.sonido('despertar'); subtitulo('sistema', 'Le escucho…', 8); }
+  else if (id === 'archivo') abrirArchivo();
+  else if (id === 'calibrar') { if (app.calibrando) cerrarCalib(); else abrirCalib(); }
+  else if (id === 'hud') ponerHud(!estado.hud);
+  else if (id === 'musica') { if (musica.modo === 'parado' || musica.modo === 'error') subtitulo('sistema', 'Diga «' + estado.nombre + ', pon música de…»'); else musica.alternar(); }
+  else if (id === 'salir') salir();
+  dock.redibujar();
+}
+function abrirArchivo() {
+  // el archivo sale al frente: las fichas abiertas se hacen etiqueta y el modelo suelto se guarda (se reabre con «MODELO 3D»)
+  for (const f of fichas) if (!f.minimizada) f.minimizar();
+  if (modelo && !modelo.agarres.length) quitarModelo();
+  pArchivo.visible = true; pArchivo.pagina = 0;
+  const p = enFrente(0.95, 0, 0.0);
+  pArchivo.grupo.position.copy(p);
+  if (app.modo === '2d') { pArchivo.grupo.quaternion.copy(cam.quaternion); pArchivo.grupo.scale.setScalar(clamp(vista2d().hw * 2 * 0.95 / 0.8, 0.3, 1)); } else pArchivo.grupo.lookAt(posCabeza);
+  pArchivo.redibujar();
+  frase('archivo');
+}
+function abrirCalib() {
+  if (!camara.ok) { subtitulo('sistema', 'La calibración necesita la cámara.'); return; }
+  app.calibrando = true; app.calibPunto = null;
+  if (!calibVista.material.map) { const t = new THREE.VideoTexture(camara.video); t.colorSpace = THREE.SRGBColorSpace; calibVista.material.map = t; calibVista.material.needsUpdate = true; }
+  const asp = camara.ancho / camara.alto || 4 / 3;
+  calibVista.scale.set(asp / (4 / 3), 1, 1);
+  calibVista.position.copy(enFrente(0.75, 0, 0.02)); calibVista.lookAt(posCabeza); calibVista.visible = true;
+  pCalib.grupo.position.copy(calibVista.position).addScaledVector(ARRIBA, -0.27); pCalib.grupo.lookAt(posCabeza); pCalib.visible = true;
+  pCalib.alClic('noop');
+  frase('calibrar');
+}
+function cerrarCalib() { app.calibrando = false; calibVista.visible = false; pCalib.visible = false; guardar(); }
+function actualizarCalib() {
+  if (!app.calibrando) return;
+  let p = app.calibPunto;
+  if (!p) { const h = manos.find((m) => m.activa && m.objetivo && (m.objetivo.tipo === 'mundo' || m.objetivo.tipo === 'aire')); p = h?.objetivo.punto; }
+  const pr = p ? camara.proyectar(p, cabeza) : null;
+  calibAro.visible = !!pr;
+  if (pr) calibAro.position.set((pr.u - 0.5) * 0.48, (0.5 - pr.v) * 0.36, 0.002);
+}
+function ponerHud(si) {
+  estado.hud = si; guardar();
+  frase(si ? 'hudon' : 'hudoff');
+}
+let tPalma = 0;
+function actualizarDock(dt) {
+  if (app.modo !== 'xr') { dock.visible = false; return; }
+  const h = manos.find((m) => m.activa && m.lado === 'left');
+  let ver = false;
+  if (h && !h.agarre && !h.agarrando) {
+    const d = h.normalPalma.dot(_v1.copy(posCabeza).sub(h.palma).normalize());
+    // la palma tiene que quedarse un momento hacia usted: así no parpadea al bajar la mano
+    tPalma = d > 0.62 ? tPalma + dt : 0;
+    ver = dock.visible ? d > 0.35 : tPalma > 0.25;
+  } else tPalma = 0;
+  dock.visible = ver;
+  if (ver) {
+    dock.grupo.position.copy(h.palma).addScaledVector(h.normalPalma, 0.08).addScaledVector(h.dirDedos, 0.03);
+    dock.grupo.lookAt(posCabeza);
+    const txt = JSON.stringify(datosDock());
+    if (txt !== dock._ult) { dock._ult = txt; dock.redibujar(); }
+  }
+}
+
+// Etiquetas de todo lo que ve el detector (gratis)
+const objetivosEtq = etiquetasDet.map(() => ({ activo: false, pos: new THREE.Vector3(), esc: 1 }));
+function actualizarEtiquetasDet(dt) {
+  if (!estado.etiquetas || app.modo !== 'xr' || !camara.viva || app.arrancando) { for (const e of etiquetasDet) e.visible = false; return; }
+  if (camara.tDet !== app.tDetUsado) {
+    app.tDetUsado = camara.tDet;
+    const dets = camara.det.filter((d) => d.score >= 0.55).sort((a, b) => b.score - a.score).slice(0, etiquetasDet.length);
+    etiquetasDet.forEach((e, i) => {
+      const o = objetivosEtq[i], d = dets[i];
+      if (!d) { o.activo = false; return; }
+      const { origen, dir } = camara.rayo(d.x + d.w / 2, d.y + d.h / 2, cabeza);
+      const hit = cuarto.lanzar(origen, dir, 6);
+      const prof = hit ? hit.dist : 1.6;
+      const alto = (d.h / camara.fy()) * prof;
+      const nuevo = origen.clone().addScaledVector(dir, prof).addScaledVector(ARRIBA, alto / 2 + 0.03);
+      if (!o.activo || o.pos.distanceTo(nuevo) > 0.5) o.pos.copy(nuevo); else o.pos.lerp(nuevo, 0.5);
+      o.activo = true; o.esc = clamp(prof * 0.55, 0.35, 1.4);
+      e.poner(d.es, Math.round(d.score * 100) + '% · ' + prof.toFixed(1) + ' m', H.COL.azul);
+    });
+  }
+  etiquetasDet.forEach((e, i) => {
+    const o = objetivosEtq[i];
+    e.visible = o.activo;
+    if (!o.activo) return;
+    e.grupo.position.lerp(o.pos, 1 - Math.exp(-dt * 10));
+    e.grupo.lookAt(posCabeza); e.grupo.scale.setScalar(o.esc);
+  });
+}
+
+function vista2d() {
+  const hh = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * 0.9;
+  return { hh, hw: hh * cam.aspect };
+}
+let rigYaw = 0, tHud = 0, tMusica = 0;
+function actualizarRig(dt) {
+  if (app.modo === 'xr') {
+    rig.position.lerp(posCabeza, 1 - Math.exp(-dt * 12));
+    const yaw = Math.atan2(-adelante.x, -adelante.z);
+    let d = yaw - rigYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    const vel = Math.abs(d) > 0.5 ? 3.5 : Math.abs(d) > 0.22 ? 1.4 : 0.3;
+    rigYaw += d * (1 - Math.exp(-dt * vel));
+    rig.rotation.set(0, rigYaw, 0);
+    const A = 0.64, R = 0.88;
+    pSalud.grupo.position.set(-Math.sin(A) * R, -0.08, -Math.cos(A) * R); pSalud.grupo.rotation.set(0, A, 0); pSalud.grupo.scale.setScalar(1);
+    pEnergia.grupo.position.set(Math.sin(A) * R, -0.08, -Math.cos(A) * R); pEnergia.grupo.rotation.set(0, -A, 0); pEnergia.grupo.scale.setScalar(1);
+    pMusica.grupo.position.set(Math.sin(A) * R * 0.98, -0.33, -Math.cos(A) * R * 0.98); pMusica.grupo.rotation.set(0, -A, 0); pMusica.grupo.scale.setScalar(1);
+    pSub.grupo.position.set(0, -0.36, -0.95); pSub.grupo.rotation.set(0.32, 0, 0); pSub.grupo.scale.setScalar(1);
+    pResp.grupo.position.set(0, 0.17, -0.95); pResp.grupo.rotation.set(-0.1, 0, 0); pResp.grupo.scale.setScalar(1);
+    pArranque.grupo.position.set(0, 0.02, -1.15); pArranque.grupo.rotation.set(0, 0, 0); pArranque.grupo.scale.setScalar(1);
+  } else {
+    rig.position.copy(cam.position); rig.quaternion.copy(cam.quaternion);
+    const { hw, hh } = vista2d();
+    const s = clamp(hw / 0.8, 0.32, 0.75);
+    pSalud.grupo.position.set(-hw + 0.125 * s + 0.01, hh - 0.18 * s - 0.01, -0.9); pSalud.grupo.rotation.set(0, 0, 0); pSalud.grupo.scale.setScalar(s);
+    pEnergia.grupo.position.set(hw - 0.125 * s - 0.01, hh - 0.18 * s - 0.01, -0.9); pEnergia.grupo.rotation.set(0, 0, 0); pEnergia.grupo.scale.setScalar(s);
+    pMusica.grupo.position.set(hw - 0.15 * s - 0.01, hh - 0.36 * s - 0.06 * s - 0.02, -0.9); pMusica.grupo.rotation.set(0, 0, 0); pMusica.grupo.scale.setScalar(s);
+    const ss = clamp((hw * 2 * 0.9) / 0.66, 0.3, 1);
+    pSub.grupo.position.set(0, -hh * 0.8 + 0.045 * ss + 0.012, -0.9); // arriba de la barra de botones pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss);
+    const sr = clamp((hw * 2 * 0.7) / 0.52, 0.3, 1);
+    pResp.grupo.position.set(0, hh * 0.25, -0.9); pResp.grupo.rotation.set(0, 0, 0); pResp.grupo.scale.setScalar(sr);
+    const sa = clamp((hw * 2 * 0.8) / 0.66, 0.3, 1);
+    pArranque.grupo.position.set(0, 0, -0.9); pArranque.grupo.rotation.set(0, 0, 0); pArranque.grupo.scale.setScalar(sa);
+  }
+  const hudVis = estado.hud && !app.arrancando && app.modo !== 'portada';
+  pSalud.visible = hudVis; pEnergia.visible = hudVis;
+  pMusica.visible = app.modo !== 'portada' && musica.modo !== 'parado';
+  pSub.visible = app.modo !== 'portada' && app.t < subHasta;
+  if (pResp.visible && app.t > pResp.hasta) pResp.visible = false;
+  // redibujos periódicos
+  tHud += dt;
+  app.nivelHist.push(app.nivelDb); app.nivelHist.shift();
+  pSalud.t += dt; pEnergia.t += dt; pMusica.t += dt; pResp.t += dt; pArranque.t += dt;
+  if (hudVis && tHud > 0.2) { tHud = 0; pSalud.redibujar(); pEnergia.redibujar(); }
+  if (pMusica.visible && (musica.modo === 'sonando' || musica.modo === 'buscando') && (tMusica += dt) > 0.12) { tMusica = 0; pMusica.redibujar(); }
+  if (pResp.visible && pResp.cargando) pResp.redibujar();
+  if (pArranque.visible) pArranque.redibujar();
+}
+
+// ================================================================
+//  VOZ: órdenes
+// ================================================================
+voz.alNivel = (db) => { app.nivelDb = db; };
+voz.alEstado = (tipo, msg) => {
+  app.oyendo = tipo === 'oyendo';
+  app.procesando = tipo === 'procesando' || tipo === 'despierto';
+  if (tipo === 'oyendo') musica.bajar(true);
+  if (tipo === 'inactivo') setTimeout(() => { if (!app.oyendo && !app.procesando) musica.bajar(false); }, 1200);
+  if (tipo === 'error') subtitulo('sistema', 'Oído: ' + msg);
+};
+voz.alComando = async (texto, info = {}) => {
+  if (info.despertar && !texto) {
+    audio.sonido('despertar');
+    frase(['si1', 'si2', 'si3'][app.kClip++ % 3]);
+    voz.escucharSin(7);
+    subtitulo('sistema', 'Le escucho…', 7);
+    return;
+  }
+  // «por favor» y similares no cambian la orden
+  const n = normal(texto).replace(/\b(por favor|porfa|porfis|plis|please)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!n) return;
+  subtitulo('tu', info.original || texto);
+  try {
+    if (await comandoLocal(n)) return;
+    await charlarConClaude(texto);
+  } catch (e) { subtitulo('sistema', e.message); }
+};
+
+async function comandoLocal(n) {
+  let m;
+  const hecho = () => frase('hecho');
+  if ((m = n.match(/^(?:pon(?:me|le|ga)?|reproduce|reproducir|toca(?:me)?|quiero (?:escuchar|oir)|escuchar|ponme la|pon la)\s+(.*)$/))) {
+    let q = m[1].replace(/^(?:la |una |unas |algo de |algunas? )?(?:musica|cancion|canciones|rola|rolas)\s*(?:de |del |de la )?/, '').replace(/\s+en youtube$/, '').trim();
+    if (/^(?:la )?radio\b/.test(q)) { radio(q.replace(/^(?:la )?radio\s*(?:de |del )?/, '') || 'pop'); return true; }
+    if (/^(etiquetas)$/.test(q)) { estado.etiquetas = true; guardar(); hecho(); return true; }
+    if (/^(el )?(hud|paneles)$/.test(q)) { ponerHud(true); return true; }
+    if (!q || /^(musica|algo|la musica)$/.test(q)) { if (musica.modo === 'pausa') { musica.reanudar(); hecho(); return true; } q = 'lofi hip hop para concentrarse'; }
+    pedirMusica(q); return true;
+  }
+  if (/\b(quita|apaga|cierra|deten|detener)\b.*\b(musica|radio|cancion)\b/.test(n)) { musica.detener(); hecho(); return true; }
+  if (/\b(pausa|pausar|pausala|para|pare|silencia)\b.*\b(musica|cancion|rola|radio)\b/.test(n) || /^(pausa|pausala|pausar)$/.test(n)) { musica.pausar(); frase('pausa'); return true; }
+  if (/\b(continua|sigue|reanuda|play)\b.*\b(musica|cancion|rola)\b/.test(n) || /^(continua|reanuda|play|dale play)$/.test(n)) { musica.reanudar(); hecho(); return true; }
+  if (musica.modo !== 'parado' && /\b(siguiente|otra cancion|cambiala|cambia la cancion|cambia de cancion|saltala|la que sigue)\b/.test(n)) { musica.siguiente(); hecho(); return true; }
+  if (/\b(sube|subele|aumenta|mas fuerte|mas alto)\b/.test(n) && /\b(volumen|musica|sonido)\b|subele|mas fuerte/.test(n)) { musica.volumen(15); hecho(); return true; }
+  if (/\b(baja|bajale|disminuye|mas bajo|mas quedito)\b/.test(n) && /\b(volumen|musica|sonido)\b|bajale|mas bajo|quedito/.test(n)) { musica.volumen(-15); hecho(); return true; }
+  if (/\b(que es (esto|eso|esta|este)|que tengo|que estoy (viendo|tocando|agarrando|sosteniendo|senalando)|analiza|analizalo|identifica|identificalo|dime que es|que objeto es|escanea (esto|eso))\b/.test(n)) { analizarPorVoz(); return true; }
+  if (/\b(escanea|mapea|analiza)\b.*\b(cuarto|habitacion|lugar|todo)\b/.test(n)) { escanearCuarto(); return true; }
+  if (/\btamano real\b/.test(n)) { if (modelo) accionModelo('real'); return true; }
+  if (/\b(cierra|quita|oculta)\b.*\b(modelo|holograma)\b/.test(n)) { quitarModelo(); hecho(); return true; }
+  if (/\b(muestra|ensename|abre|ver|saca|pon)\b.*\b(modelo|holograma)\b/.test(n)) { mostrarUltimoModelo(); return true; }
+  if (/\b(oculta|esconde|quita|apaga)\b.*\b(hud|paneles|interfaz|pantallas)\b/.test(n)) { ponerHud(false); return true; }
+  if (/\b(muestra|ensena|prende|activa|enciende)\b.*\b(hud|paneles|interfaz|pantallas)\b/.test(n)) { ponerHud(true); return true; }
+  if (/\b(quita|oculta|apaga|desactiva)\b.*\betiquetas\b/.test(n)) { estado.etiquetas = false; guardar(); hecho(); return true; }
+  if (/\b(muestra|activa|prende|enciende)\b.*\betiquetas\b/.test(n)) { estado.etiquetas = true; guardar(); hecho(); return true; }
+  if (/\b(abre|muestra|ensename|ver)\b.*\b(archivo|historial)\b/.test(n) || /^(archivo|historial)$/.test(n)) { if (app.modo === 'portada') frase('entrar'); else abrirArchivo(); return true; }
+  if (/\bcalibra/.test(n)) { if (app.modo === 'xr') abrirCalib(); else frase('entrar'); return true; }
+  if (/\b(cierra|quita|limpia)\b.*\b(todo|fichas|tarjetas|ventanas)\b/.test(n)) { cerrarTodo(); hecho(); return true; }
+  if (/\bque hora\b/.test(n)) { const d = new Date(); voz.decir(`Son las ${d.getHours()} con ${d.getMinutes()} minutos, señor.`); return true; }
+  if (/\b(bateria|energia)\b/.test(n)) { const e = datosEnergia(); voz.decir(`Energía al ${Math.round(e.nivel * 100)} por ciento${e.cargando ? ', cargando' : ''}${e.fuente === 'SIMULADA' ? '. Es un cálculo aproximado' : ''}.`); return true; }
+  if (/\b(diagnostico|estado de (la armadura|los sistemas)|como estan los sistemas|reporte|salud de la armadura)\b/.test(n)) { voz.decir(resumenSistemas()); return true; }
+  if (/^(callate|silencio|basta|deja de hablar|ya callate)$/.test(n)) { audio.callar(); return true; }
+  if (/\b(apagate|desconectate|apaga los sistemas|apagar sistemas|cierra el programa|sal del programa)\b/.test(n)) { await salir(); return true; }
+  return false;
+}
+function resumenSistemas() {
+  const d = datosSalud();
+  const malos = d.sistemas.filter((s) => s.ok < 0.8).map((s) => s.nombre.toLowerCase().replace('núcleo ia', 'núcleo de inteligencia'));
+  return `Integridad al ${Math.round(d.salud * 100)} por ciento. ` + (malos.length ? 'Atención en: ' + malos.join(', ') + '.' : 'Todos los sistemas nominales, señor.');
+}
+function mostrarUltimoModelo() {
+  const f = app.ultimaFicha || fichas.find((x) => x.datos?.modelo);
+  if (f?.datos?.modelo) mostrarModelo(f.datos.modelo, f);
+  else { const it = estado.archivo.find((a) => a.modelo); if (it) abrirDeArchivo(it.id); else subtitulo('sistema', 'Aún no hay modelos. Analice un objeto primero.'); }
+}
+function escanearCuarto() {
+  frase('escaneo');
+  cuarto.barrer(posCabeza);
+  const nombres = [...new Set([...cuarto.items.values()].filter((i) => i.etiqueta && !i.superficie && !i.global).map((i) => i.etiqueta.toLowerCase()))];
+  const det = [...new Set(camara.det.filter((d) => d.score > 0.5).map((d) => d.es.toLowerCase()))];
+  setTimeout(() => {
+    const t = (nombres.length ? `En el mapa tengo: ${nombres.slice(0, 6).join(', ')}. ` : 'No tengo mapa de la habitación. ') + (det.length ? `Frente a usted veo: ${det.slice(0, 5).join(', ')}.` : '');
+    voz.decir(t);
+  }, 1800);
+}
+
+async function pedirMusica(q) {
+  frase('buscando');
+  subtitulo('sistema', 'Buscando: ' + q.charAt(0).toUpperCase() + q.slice(1));
+  const r = await musica.pedir(q);
+  if (r.ok) {
+    // al terminar la frase, el subtítulo deja el nombre de la canción
+    Promise.resolve(frase(r.radio ? 'radio' : 'musica')).then(() => subtitulo(estado.nombre, (r.radio ? 'Radio: ' : 'Reproduciendo: ') + musica.titulo, 5));
+    if (r.aviso) setTimeout(() => subtitulo('sistema', r.aviso, 7), 5200);
+  } else { frase('nomusica'); if (r.error) subtitulo('sistema', r.error, 7); }
+}
+async function radio(q) {
+  frase('radio');
+  const r = await musica.radio(q);
+  if (!r.ok) frase('nomusica');
+}
+musica.buscarYoutube = async (q) => {
+  if (!estado.clave) throw new Error('Sin clave de la Console: pongo radio en su lugar.');
+  app.uso.consultas++;
+  return IA.buscarEnYoutube({ clave: estado.clave, modelo: IA.MODELOS_IA.rapido.id, consulta: q, onUso: alUso });
+};
+musica.alCambio = () => { pMusica.redibujar(); actualizarPortada(); };
+
+async function charlarConClaude(texto) {
+  if (!estado.clave) { frase('sinclave'); return; }
+  const n = normal(texto);
+  const usaFoto = camara.ok && app.modo !== 'portada' && /\b(esto|eso|esta|este|aqui|ves|veo|mira|miro|tengo|enfrente|delante|color|mide|pesa|cuanto|donde|cual)\b/.test(n);
+  const img = usaFoto ? camara.capturar(0.5, 0.5, { marca: false, ancho: 768 })?.img64 : null;
+  pResp.nombre = estado.nombre; pResp.pregunta = texto; pResp.respuesta = ''; pResp.cargando = true; pResp.hasta = app.t + 60;
+  pResp.visible = app.modo !== 'portada'; pResp.redibujar();
+  const ultimo = app.ultimaFicha?.datos?.nombre ? `Último objeto analizado: ${app.ultimaFicha.datos.nombre} (${app.ultimaFicha.datos.tipo || ''}).` : '';
+  const musicaTxt = musica.modo === 'sonando' ? ` Música sonando: ${musica.titulo}.` : '';
+  app.uso.consultas++;
+  try {
+    const t = await IA.charlar({
+      clave: estado.clave, modelo: idModelo(), nombre: estado.nombre, texto, img64: img, historial: app.historial.slice(-3), contexto: ultimo + musicaTxt,
+      onTexto: (x) => { pResp.respuesta = IA.leerCharla(x).respuesta; }, onUso: alUso,
+    });
+    const r = IA.leerCharla(t);
+    pResp.respuesta = r.respuesta; pResp.cargando = false; pResp.hasta = app.t + clamp(r.respuesta.length * 0.09, 8, 22); pResp.redibujar();
+    if (app.modo === 'portada') subtitulo(estado.nombre, r.respuesta, 10);
+    voz.decir(r.voz || r.respuesta);
+    app.historial.push({ u: texto, r: r.respuesta }); if (app.historial.length > 6) app.historial.shift();
+    ejecutarAccion(r.accion, r.arg);
+    app.errorIA = false;
+  } catch (e) {
+    pResp.respuesta = e.message; pResp.cargando = false; pResp.hasta = app.t + 8; pResp.redibujar();
+    app.errorIA = true; frase(/conexi|internet/i.test(e.message) ? 'sinred' : 'error');
+  }
+}
+function ejecutarAccion(a, arg) {
+  switch (a) {
+    case 'MUSICA': if (arg) pedirMusica(arg); break;
+    case 'RADIO': radio(arg || 'pop'); break;
+    case 'PAUSA': musica.pausar(); break;
+    case 'SIGUIENTE': musica.siguiente(); break;
+    case 'SUBIR': musica.volumen(15); break;
+    case 'BAJAR': musica.volumen(-15); break;
+    case 'ANALIZAR': analizarPorVoz(); break;
+    case 'MODELO': mostrarUltimoModelo(); break;
+    default: break;
+  }
+}
+
+// ================================================================
+//  ARRANQUE (lo que dice al iniciar)
+// ================================================================
+async function esperarHasta(fn, seg) { const t0 = performance.now(); while (!fn() && performance.now() - t0 < seg * 1000) await esperar(100); return fn(); }
+async function arranque() {
+  app.arrancando = true;
+  pArranque.titulo = 'INICIANDO SISTEMAS'; pArranque.lineas = []; pArranque.progreso = 0; pArranque.visible = true;
+  audio.sonido('arranque');
+  await frase('b1');
+  const pasos = [
+    { texto: 'Sensores ópticos', ok: () => camara.ok, si: 'b2', no: 'b2x', espera: 0.5 },
+    { texto: 'Mapa de la habitación', ok: () => cuarto.hayDatos, si: 'b3', no: 'b3x', aviso: 'SIN SPACE SETUP', espera: app.modo === 'xr' ? 2.5 : 0, efecto: () => cuarto.barrer(posCabeza) },
+    { texto: 'Reconocimiento de objetos', ok: () => camara.detListo, si: 'b4', espera: 6, aviso: 'CARGANDO' },
+    { texto: 'Seguimiento de manos', ok: () => app.modo !== 'xr' || manos.some((m) => m.activa), espera: 1.5, aviso: 'MUESTRE SUS MANOS' },
+    { texto: 'Sistema de voz', ok: () => voz.micOk, si: 'b5', no: 'b5x', espera: 0.3 },
+    { texto: 'Núcleo de inteligencia', ok: () => !!estado.clave, no: 'b7', aviso: 'SIN CLAVE', espera: 0.2 },
+  ];
+  if (app.modo !== 'xr') pasos.splice(1, 1);
+  for (let i = 0; i < pasos.length; i++) {
+    const p = pasos[i];
+    const l = { texto: p.texto, estado: 'cargando' };
+    pArranque.lineas.push(l);
+    audio.sonido('panel');
+    p.efecto?.();
+    const ok = await esperarHasta(p.ok, p.espera || 0.6);
+    l.estado = ok ? 'ok' : p.aviso ? 'aviso' : 'falla'; l.aviso = p.aviso;
+    pArranque.progreso = (i + 1) / pasos.length;
+    const clip = ok ? p.si : p.no;
+    if (clip) await frase(clip); else await esperar(380);
+  }
+  pArranque.titulo = 'SISTEMAS EN LÍNEA';
+  await frase('b6');
+  await esperar(500);
+  pArranque.visible = false;
+  app.arrancando = false;
+  audio.sonido('panel');
+}
+
+// ================================================================
+//  MODOS: realidad mixta, pantalla, portada
+// ================================================================
+async function prepararSistemas() {
+  audio.iniciar();
+  if (!prepararSistemas.clips) prepararSistemas.clips = audio.cargarClips(CLIPS.map((c) => ({ n: estado.vozTTS + '/' + c.n, t: c.t }))).then(() => {
+    // los clips se guardan con nombre corto
+    for (const c of CLIPS) { const k = estado.vozTTS + '/' + c.n; if (audio.clips[k]) audio.clips[c.n] = audio.clips[k]; }
+  });
+  if (camara.ok) camara.iniciarDetector(() => actualizarPortada());
+  if (voz.micOk) voz.iniciarOido();
+  voz.iniciarHabla();
+  await prepararSistemas.clips;
+}
+
+async function entrarAR() {
+  audio.iniciar();
+  if (!navigator.xr) { avisoPortal('Este navegador no tiene WebXR. Abre la página en el navegador del Quest.'); return; }
+  let s;
+  try {
+    s = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'plane-detection', 'mesh-detection', 'anchors'] });
+  } catch (e) { avisoPortal('No se pudo entrar a realidad mixta: ' + (e.message || e)); return; }
+  try { renderer.xr.setFoveation(0.4); } catch (e) { /* nada */ }
+  await renderer.xr.setSession(s);
+  app.sesion = s; app.modo = 'xr';
+  document.body.classList.add('en-xr');
+  s.addEventListener('end', alSalirXR);
+  await abrirSiYaHayPermiso();
+  iniciarModo();
+}
+function alSalirXR() {
+  app.sesion = null;
+  terminarModo();
+  document.body.classList.remove('en-xr');
+}
+async function abrirSiYaHayPermiso() {
+  const permiso = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch (e) { return 'prompt'; } };
+  if (!camara.ok && (await permiso('camera')) === 'granted') { try { await camara.abrir($('camara')); camara.iniciarDetector(); } catch (e) { /* sin cámara */ } }
+  if (!voz.micOk && (await permiso('microphone')) === 'granted') { try { await voz.abrirMic(); voz.iniciarOido(); } catch (e) { /* sin micrófono */ } }
+}
+async function entrarPantalla() {
+  audio.iniciar();
+  await abrirSiYaHayPermiso();
+  app.modo = '2d';
+  document.body.classList.add('en-2d');
+  ajustarTamano();
+  iniciarModo();
+}
+function salirPantalla() { document.body.classList.remove('en-2d'); terminarModo(); }
+async function salir() {
+  await frase('adios');
+  if (app.sesion) app.sesion.end().catch(() => {}); else if (app.modo === '2d') salirPantalla();
+}
+function iniciarModo() {
+  app.tInicio = app.t;
+  for (const c of [pSalud, pEnergia, pMusica]) c.redibujar();
+  prepararSistemas().then(() => arranque());
+}
+function terminarModo() {
+  app.modo = 'portada'; app.arrancando = false; app.calibrando = false;
+  cerrarTodo(); quitarModelo(); cerrarCalib();
+  for (const h of manos) h.ocultarTodo();
+  for (const e of [...etiquetasMano, ...etiquetasDet]) e.visible = false;
+  for (const p of [pSalud, pEnergia, pSub, pMusica, pResp, pArranque, dock]) p.visible = false;
+  cuarto.resaltar(null);
+  actualizarPortada();
+}
+
+// ---------- modo pantalla (mouse o dedo) ----------
+const puntero = { x: 0, y: 0, ndc: new THREE.Vector2(), arrastre: null, dentro: false };
+function rayoPantalla(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  puntero.x = e.clientX; puntero.y = e.clientY;
+  puntero.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  rc.setFromCamera(puntero.ndc, cam);
+}
+function uvDePantalla(x, y) {
+  const v = camara.video; if (!v || !camara.ok) return { u: 0.5, v: 0.5 };
+  const W = window.innerWidth, Hh = window.innerHeight, esc = Math.max(W / camara.ancho, Hh / camara.alto);
+  const dw = camara.ancho * esc, dh = camara.alto * esc;
+  return { u: (x - (W - dw) / 2) / dw, v: (y - (Hh - dh) / 2) / dh, z: 1 };
+}
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (app.modo !== '2d') return;
+  audio.iniciar();
+  rayoPantalla(e);
+  const hits = rc.intersectObjects(panelesInteractivos(), false);
+  if (hits.length) { const p = hits[0].object.userData.panel; const b = hits[0].uv ? p.botonEnUV(hits[0].uv) : null; if (b) clic(p, b.id); return; }
+  if (modelo) {
+    const s = new THREE.Sphere(modelo.grupo.position, modelo.r * modelo.esc + 0.02);
+    if (rc.ray.intersectsSphere(s)) { puntero.arrastre = { x: e.clientX, y: e.clientY }; modelo.girando = false; renderer.domElement.setPointerCapture(e.pointerId); return; }
+  }
+  const uv = uvDePantalla(e.clientX, e.clientY);
+  const punto = rc.ray.origin.clone().addScaledVector(rc.ray.direction, 1.0);
+  analizarSenalado({ punto, dist: 1, uv, det: camara.buscar(uv.u, uv.v) });
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (app.modo !== '2d') return;
+  rayoPantalla(e); puntero.dentro = true;
+  if (puntero.arrastre && modelo) {
+    const dx = e.clientX - puntero.arrastre.x, dy = e.clientY - puntero.arrastre.y;
+    modelo.grupo.rotateOnWorldAxis(ARRIBA, dx * 0.01);
+    modelo.grupo.rotateOnWorldAxis(_v1.set(1, 0, 0).applyQuaternion(cam.quaternion), dy * 0.01);
+    puntero.arrastre = { x: e.clientX, y: e.clientY };
+  }
+});
+renderer.domElement.addEventListener('pointerup', () => { puntero.arrastre = null; });
+renderer.domElement.addEventListener('pointerleave', () => { puntero.dentro = false; });
+renderer.domElement.addEventListener('wheel', (e) => {
+  if (app.modo !== '2d' || !modelo) return;
+  modelo.escObj = clamp(modelo.escObj * (e.deltaY < 0 ? 1.1 : 0.9), 0.02, 12); e.preventDefault();
+}, { passive: false });
+function interaccionPuntero() {
+  const etq = etiquetasMano[0];
+  etq.visible = false;
+  const hov = new Map();
+  if (puntero.dentro) {
+    const hits = rc.intersectObjects(panelesInteractivos(), false);
+    if (hits.length) { const p = hits[0].object.userData.panel; const b = hits[0].uv ? p.botonEnUV(hits[0].uv) : null; if (b) hov.set(p, b.id); }
+    else if (camara.ok) {
+      const uv = uvDePantalla(puntero.x, puntero.y), d = camara.buscar(uv.u, uv.v);
+      if (d) {
+        etq.poner(d.es, Math.round(d.score * 100) + '% · CLIC = ANALIZAR'); etq.visible = true;
+        etq.grupo.position.copy(rc.ray.origin).addScaledVector(rc.ray.direction, 0.85).addScaledVector(ARRIBA, 0.035);
+        etq.grupo.quaternion.copy(cam.quaternion); etq.grupo.scale.setScalar(0.45);
+      }
+    }
+  }
+  for (const [p] of hoverPrevio) if (!hov.has(p)) p.ponerHover(null);
+  for (const [p, id] of hov) p.ponerHover(id);
+  hoverPrevio.clear(); for (const [p, id] of hov) hoverPrevio.set(p, id);
+  dibujarCapa2d();
+}
+function dibujarCapa2d() {
+  const c = $('capa2d'); if (!c) return;
+  const g = c.getContext('2d');
+  if (c.width !== window.innerWidth || c.height !== window.innerHeight) { c.width = window.innerWidth; c.height = window.innerHeight; }
+  g.clearRect(0, 0, c.width, c.height);
+  if (!estado.etiquetas || !camara.ok || app.arrancando) return;
+  const W = c.width, Hh = c.height, esc = Math.max(W / camara.ancho, Hh / camara.alto), dw = camara.ancho * esc, dh = camara.alto * esc, ox = (W - dw) / 2, oy = (Hh - dh) / 2;
+  g.lineWidth = 2; g.font = '600 15px Rajdhani, sans-serif';
+  for (const d of camara.det) {
+    if (d.score < 0.45) continue;
+    const x = ox + d.x * dw, y = oy + d.y * dh, w = d.w * dw, h = d.h * dh, L = Math.min(18, w / 3, h / 3);
+    g.strokeStyle = 'rgba(122,230,255,0.9)'; g.beginPath();
+    for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.moveTo(cx + sx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + sy * L); }
+    g.stroke();
+    const t = d.es.toUpperCase() + ' ' + Math.round(d.score * 100) + '%';
+    g.fillStyle = 'rgba(3,14,32,0.75)'; g.fillRect(x, y - 20, g.measureText(t).width + 12, 19);
+    g.fillStyle = '#9feaff'; g.fillText(t, x + 6, y - 5);
+  }
+}
+
+function ajustarTamano() {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  cam.aspect = window.innerWidth / window.innerHeight; cam.updateProjectionMatrix();
+}
+window.addEventListener('resize', () => { if (!renderer.xr.isPresenting) ajustarTamano(); });
+
+// ================================================================
+//  BUCLE
+// ================================================================
+let ultimo = 0;
+renderer.setAnimationLoop((ms, frame) => {
+  const dt = ultimo ? clamp((ms - ultimo) / 1000, 0.001, 0.1) : 1 / 72;
+  ultimo = ms; app.t += dt;
+  app.fps += (1 / dt - app.fps) * 0.05;
+  if (app.modo === 'xr' && frame) {
+    const ref = renderer.xr.getReferenceSpace();
+    const vp = ref && frame.getViewerPose(ref);
+    if (vp) cabeza.fromArray(vp.transform.matrix);
+    try { cuarto.actualizar(frame, ref); } catch (e) { /* sin datos del cuarto */ }
+  } else { cam.updateMatrixWorld(); cabeza.copy(cam.matrixWorld); }
+  cabeza.decompose(posCabeza, quatCabeza, _v1);
+  adelante.set(0, 0, -1).applyQuaternion(quatCabeza);
+  derecha.set(1, 0, 0).applyQuaternion(quatCabeza);
+  if (app.modo === 'portada') { portadaTick(); return; }
+  camara.tick(performance.now());
+  if (app.modo === 'xr') { for (const h of manos) { h.actualizar(dt); h.actualizarEsqueleto(); } interaccionManos(dt); }
+  else interaccionPuntero(dt);
+  for (const f of [...fichas]) f.tick(dt);
+  actualizarModelo(dt);
+  actualizarRig(dt);
+  actualizarDock(dt);
+  actualizarEtiquetasDet(dt);
+  actualizarCalib();
+  cuarto.tick(dt);
+  renderer.render(scene, cam);
+});
+
+// ================================================================
+//  PORTADA (ajustes antes de entrar)
+// ================================================================
+function avisoPortal(t) { const a = $('estXR'); if (a) { a.textContent = t; a.className = 'estado mal'; } }
+function marcar(id, ok, txt) { const e = $(id); if (!e) return; e.textContent = txt; e.className = 'estado ' + (ok === true ? 'bien' : ok === false ? 'mal' : ''); }
+function actualizarPortada() {
+  marcar('estClave', estado.clave ? true : null, estado.clave ? 'Clave guardada en este visor.' : 'Sin clave: Jarvis podrá ver y hablar, pero no analizar ni buscar música en YouTube.');
+  marcar('estCam', camara.ok ? true : null, camara.ok ? 'Cámara: ' + camara.etiqueta + ' (' + camara.ancho + '×' + camara.alto + ')' + (camara.detListo ? ' · detector listo' : camara.detError ? ' · detector: ' + camara.detError : ' · cargando detector…') : camara.error || 'Cámara sin activar.');
+  marcar('estMic', voz.micOk ? true : null, voz.micOk ? 'Micrófono activo.' : 'Micrófono sin activar.');
+  marcar('estEntreno', estado.plantillas.length >= 2 ? true : null, estado.plantillas.length >= 2 ? '«' + estado.nombre + '» entrenado. Pruébalo: di «' + estado.nombre + '».' : 'Sin entrenar (también funciona, pero gasta más del visor).');
+  const vt = $('vistaTxt'); if (vt) vt.hidden = camara.ok;
+  const m = $('estMusica'); if (m) m.textContent = musica.modo === 'parado' ? '' : (musica.modo === 'sonando' ? '♪ ' : '') + musica.titulo;
+}
+let tPortal = 0;
+function portadaTick() {
+  if ((tPortal += 1) % 4) return;
+  const barra = $('nivelMic'); if (barra) barra.style.width = clamp((app.nivelDb + 70) / 55, 0, 1) * 100 + '%';
+  // vista previa de la cámara con los recuadros del detector local
+  const c = $('vistaCam'); if (!c || !camara.ok) return;
+  camara.tick(performance.now(), 250);
+  const g = c.getContext('2d');
+  const W = c.clientWidth || 320, Hh = Math.round((W * camara.alto) / camara.ancho) || 240;
+  if (c.width !== W || c.height !== Hh) { c.width = W; c.height = Hh; c.style.height = Hh + 'px'; }
+  g.drawImage(camara.video, 0, 0, W, Hh);
+  g.lineWidth = 2; g.font = '600 13px Rajdhani, sans-serif';
+  for (const d of camara.det) {
+    if (d.score < 0.4) continue;
+    g.strokeStyle = '#7ae6ff'; g.strokeRect(d.x * W, d.y * Hh, d.w * W, d.h * Hh);
+    const t = d.es + ' ' + Math.round(d.score * 100) + '%';
+    g.fillStyle = 'rgba(3,14,32,0.8)'; g.fillRect(d.x * W, d.y * Hh - 16, g.measureText(t).width + 8, 16);
+    g.fillStyle = '#9feaff'; g.fillText(t, d.x * W + 4, d.y * Hh - 4);
+  }
+}
+
+function iniciarPortada() {
+  const clave = $('clave'), modeloSel = $('modelo'), nombre = $('nombreIA'), vozSel = $('vozTTS'), oidoSel = $('oido');
+  clave.value = estado.clave ? '••••••••••' + estado.clave.slice(-4) : '';
+  modeloSel.value = estado.modelo; nombre.value = estado.nombre; vozSel.value = estado.vozTTS; oidoSel.value = estado.oido;
+  $('autoTomar').checked = estado.autoTomar; $('etiquetas').checked = estado.etiquetas; $('hablar').checked = estado.hablar;
+  $('btnGuardarClave').onclick = () => {
+    const v = clave.value.trim();
+    if (v && !v.startsWith('••')) { estado.clave = v; guardar(true); clave.value = '••••••••••' + v.slice(-4); }
+    actualizarPortada();
+  };
+  $('btnBorrarClave').onclick = () => { estado.clave = ''; guardar(true); clave.value = ''; actualizarPortada(); };
+  $('btnProbarClave').onclick = async () => {
+    if (!estado.clave) { marcar('estClave', false, 'Primero guarda la clave.'); return; }
+    marcar('estClave', null, 'Probando…');
+    try { await IA.probarClave(estado.clave, idModelo()); marcar('estClave', true, 'Conexión con Claude correcta (' + (IA.MODELOS_IA[estado.modelo] || IA.MODELOS_IA.rapido).nombre + ').'); }
+    catch (e) { marcar('estClave', false, e.message); }
+  };
+  modeloSel.onchange = () => { estado.modelo = modeloSel.value; guardar(); };
+  nombre.onchange = () => { estado.nombre = nombre.value.trim() || 'Jarvis'; guardar(); actualizarPortada(); };
+  vozSel.onchange = () => { estado.vozTTS = vozSel.value; guardar(); voz.habla?.terminate(); voz.habla = null; voz.hablaLista = false; prepararSistemas.clips = null; };
+  oidoSel.onchange = () => { estado.oido = oidoSel.value; guardar(); voz.oido?.terminate(); voz.oido = null; voz.oidoListo = false; if (voz.micOk) voz.iniciarOido(); };
+  $('autoTomar').onchange = (e) => { estado.autoTomar = e.target.checked; guardar(); };
+  $('etiquetas').onchange = (e) => { estado.etiquetas = e.target.checked; guardar(); };
+  $('hablar').onchange = (e) => { estado.hablar = e.target.checked; guardar(); };
+  $('btnPermisos').onclick = async () => {
+    audio.iniciar();
+    try { await camara.abrir($('camara')); camara.iniciarDetector(() => actualizarPortada()); } catch (e) { camara.error = 'Cámara: ' + (e.message || e.name); }
+    try { await voz.abrirMic(); voz.iniciarOido(); } catch (e) { marcar('estMic', false, 'Micrófono: ' + (e.message || e.name)); }
+    actualizarPortada();
+    prepararSistemas();
+  };
+  $('btnEntrenar').onclick = async () => {
+    audio.iniciar();
+    if (!voz.micOk) { try { await voz.abrirMic(); voz.iniciarOido(); } catch (e) { marcar('estEntreno', false, 'Activa el micrófono primero.'); return; } }
+    const nom = estado.nombre;
+    marcar('estEntreno', null, `Di «${nom}» (1 de 3)…`);
+    try {
+      const r = await voz.entrenar({ veces: 3, alPaso: (n, msg) => marcar('estEntreno', null, msg || (n < 3 ? `Bien. Di «${nom}» otra vez (${n + 1} de 3)…` : 'Calculando…')) });
+      marcar('estEntreno', true, `Listo: te reconozco al decir «${nom}». Pruébalo ahora.`);
+      void r;
+    } catch (e) { marcar('estEntreno', false, e.message); }
+  };
+  $('btnProbarVoz').onclick = async () => {
+    audio.iniciar();
+    marcar('estVoz', null, voz.hablaLista ? 'Hablando…' : 'Descargando la voz (la primera vez tarda)…');
+    await prepararSistemas();
+    await voz.decir('A sus órdenes, señor. Todos los sistemas están listos.');
+    marcar('estVoz', voz.hablaLista ? true : null, voz.hablaLista ? 'Voz lista.' : voz.hablaFallo ? 'No cargó la voz neuronal; usaré subtítulos.' : '');
+  };
+  $('btnDescargar').onclick = () => { audio.iniciar(); voz.iniciarHabla(); voz.iniciarOido(); if (camara.ok) camara.iniciarDetector(); prepararSistemas(); };
+  voz.alProgreso = (que, f) => { const b = $('prog-' + que); if (b) b.style.width = Math.round(f * 100) + '%'; const t = $('txt-' + que); if (t) t.textContent = f >= 1 ? 'listo' : Math.round(f * 100) + '%'; };
+  $('btnAR').onclick = entrarAR;
+  $('btnPantalla').onclick = entrarPantalla;
+  $('btnSalir2d').onclick = salirPantalla;
+  $('btn2dHablar').onclick = () => accionDock('hablar');
+  $('btn2dArchivo').onclick = () => abrirArchivo();
+  $('btn2dHud').onclick = () => ponerHud(!estado.hud);
+  if (navigator.xr?.isSessionSupported) {
+    navigator.xr.isSessionSupported('immersive-ar').then((ok) => { if (!ok) avisoPortal('Este navegador no tiene realidad mixta (immersive-ar). Ábrelo en el navegador del Quest 3/3S.'); }).catch(() => {});
+  } else avisoPortal('Este navegador no tiene WebXR: puedes usar «Probar en pantalla».');
+  // si ya dio permiso de cámara antes, se abre sola
+  navigator.permissions?.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') $('btnPermisos').click(); }).catch(() => {});
+  navigator.getBattery?.().then((b) => {
+    const upd = () => { app.bateria = { nivel: b.level, cargando: b.charging, real: true }; };
+    upd(); b.addEventListener('levelchange', upd); b.addEventListener('chargingchange', upd);
+  }).catch(() => {});
+  actualizarPortada();
+}
+
+H.cargarFuentes().then(() => { for (const p of [pSalud, pEnergia, dock]) p.redibujar(); });
+iniciarPortada();
