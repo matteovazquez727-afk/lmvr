@@ -130,19 +130,52 @@ export const camara = {
         this.ocupado = false;
         this.msDet = m.ms;
         this.tDet = performance.now();
-        this.det = m.lista.map((d) => ({ ...d, es: ESPANOL[d.nombre] || d.nombre }));
+        const lista = m.lista.map((d) => ({ ...d, es: ESPANOL[d.nombre] || d.nombre }));
+        if (m.rec) {
+          // detección con zoom donde apunta la mano: se pasa a coordenadas de la imagen completa
+          const r = m.rec;
+          this.detFoco = lista.map((d) => ({ ...d, x: r.x + d.x * r.w, y: r.y + d.y * r.h, w: d.w * r.w, h: d.h * r.h, foco: true }));
+          this.tFoco = this.tDet;
+        } else { this.detCompleta = lista; this.tCompleta = this.tDet; }
+        this.det = this.mezclar();
       }
     };
     this.worker.onerror = (e) => { this.detError = 'El detector falló: ' + (e.message || ''); this.ocupado = false; };
   },
-  async tick(ahoraMs, intervalo = 180) {
+  // dónde está apuntando la mano (u, v): una de cada dos detecciones se hace con zoom ahí,
+  // así los objetos chicos o lejanos se ven 2.4 veces más grandes para el detector
+  ponerFoco(u, v) { this.foco = { u, v, t: performance.now() }; },
+  async tick(ahoraMs, intervalo = 160) {
     if (!this.ok || !this.detListo || this.ocupado || ahoraMs - (this.tPedido || 0) < intervalo) return;
     this.ocupado = true; this.tPedido = ahoraMs;
     try {
-      const W = 320, H = Math.round((W * this.alto) / this.ancho) || 240;
-      const bmp = await createImageBitmap(this.video, { resizeWidth: W, resizeHeight: H, resizeQuality: 'low' });
-      this.worker.postMessage({ bitmap: bmp, id: ++this.idDet }, [bmp]);
+      const vw = this.ancho, vh = this.alto;
+      const conFoco = !!this.foco && performance.now() - this.foco.t < 800 && (this.turno = !this.turno);
+      let bmp, rec = null;
+      if (conFoco) {
+        const lado = Math.round(Math.min(vw, vh) * 0.42);
+        const sx = Math.max(0, Math.min(vw - lado, Math.round(this.foco.u * vw - lado / 2)));
+        const sy = Math.max(0, Math.min(vh - lado, Math.round(this.foco.v * vh - lado / 2)));
+        bmp = await createImageBitmap(this.video, sx, sy, lado, lado, { resizeWidth: 320, resizeHeight: 320, resizeQuality: 'medium' });
+        rec = { x: sx / vw, y: sy / vh, w: lado / vw, h: lado / vh };
+      } else {
+        const W = 320, H = Math.round((W * vh) / vw) || 240;
+        bmp = await createImageBitmap(this.video, { resizeWidth: W, resizeHeight: H, resizeQuality: 'low' });
+      }
+      this.worker.postMessage({ bitmap: bmp, id: ++this.idDet, rec }, [bmp]);
     } catch (e) { this.ocupado = false; }
+  },
+  // junta la detección completa con la del zoom (en lo que se repite, gana la del zoom)
+  mezclar() {
+    const t = performance.now();
+    const foco = this.detFoco && t - this.tFoco < 900 ? this.detFoco : [];
+    const comp = this.detCompleta && t - this.tCompleta < 1500 ? this.detCompleta : [];
+    const iou = (a, b) => {
+      const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y), x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+      const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+      return i / (a.w * a.h + b.w * b.h - i || 1);
+    };
+    return [...foco, ...comp.filter((d) => !foco.some((f) => iou(f, d) > 0.3))];
   },
   // detección más probable en el punto (u, v)
   buscar(u, v, { sinPersonas = false, margen = 0.03 } = {}) {

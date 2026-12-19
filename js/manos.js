@@ -12,7 +12,11 @@ export class Mano {
     scene.add(this.ctrl); scene.add(this.hand);
     this.fuente = null; this.lado = i === 0 ? 'right' : 'left';
     this.ctrl.addEventListener('connected', (e) => { this.fuente = e.data; this.lado = e.data?.handedness || this.lado; });
-    this.ctrl.addEventListener('disconnected', () => { this.fuente = null; this.activa = false; });
+    this.ctrl.addEventListener('disconnected', () => { this.fuente = null; this.activa = false; this.osSel = false; });
+    // pellizco del sistema del Quest (el mismo que usa para hacer clic): es el más confiable
+    this.osSel = false; this.osVisto = false; this.tPell = 0;
+    this.ctrl.addEventListener('selectstart', () => { this.osSel = true; this.osVisto = true; });
+    this.ctrl.addEventListener('selectend', () => { this.osSel = false; });
 
     this.activa = false;
     this.pellizco = false; this.inicioPellizco = false; this.finPellizco = false; this.dPellizco = 1;
@@ -22,6 +26,7 @@ export class Mano {
     this.velPalma = new THREE.Vector3(); this._palmaPrev = null;
     this.indice = new THREE.Vector3();
     this.rayoOrigen = new THREE.Vector3(); this.rayoDir = new THREE.Vector3(0, 0, -1);
+    this._dirPrev = new THREE.Vector3(0, 0, -1); this.velAng = 0; this.tQuieto = 0; // qué tan firme apunta (grados/s)
     this.quatMuneca = new THREE.Quaternion();
     // estado de interacción (lo maneja la app)
     this.objetivo = null; this.cercaDe = null; this.pokeActivo = false; this.agarrando = null;
@@ -63,8 +68,11 @@ export class Mano {
     this.puntoPellizco.copy(_a).add(_b).multiplyScalar(0.5);
     this.indice.copy(_b);
     const antes = this.pellizco;
-    if (!this.pellizco && this.dPellizco < 0.019) this.pellizco = true;
-    else if (this.pellizco && this.dPellizco > 0.034) this.pellizco = false;
+    // con el pellizco del sistema basta; si el navegador no lo manda, se mide la distancia
+    // y el pellizco tiene que durar un momento (así el temblor del seguimiento no dispara nada)
+    const crudo = this.osVisto ? this.osSel : this.pellizco ? this.dPellizco < 0.034 : this.dPellizco < 0.016;
+    if (!crudo) { this.pellizco = false; this.tPell = 0; }
+    else if (!this.pellizco) { this.tPell += dt; if (this.osVisto || this.tPell >= 0.08) this.pellizco = true; }
     this.inicioPellizco = !antes && this.pellizco;
     this.finPellizco = antes && !this.pellizco;
 
@@ -99,6 +107,12 @@ export class Mano {
     this.ctrl.updateMatrixWorld();
     this.rayoOrigen.setFromMatrixPosition(this.ctrl.matrixWorld);
     this.rayoDir.set(0, 0, -1).transformDirection(this.ctrl.matrixWorld);
+    if (dt > 0) {
+      const ang = (this._dirPrev.angleTo(this.rayoDir) * 180) / Math.PI / dt;
+      this.velAng += (Math.min(ang, 720) - this.velAng) * Math.min(1, dt * 8);
+      this.tQuieto = this.velAng < 35 ? this.tQuieto + dt : 0;
+    }
+    this._dirPrev.copy(this.rayoDir);
   }
 
   // dibuja el rayo hasta «dist»; mira en «punto» con «normal» (o mirando a la cabeza)

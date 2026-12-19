@@ -17,8 +17,8 @@ let detector = null;
 })().catch((e) => postMessage({ tipo: 'error', msg: String((e && e.message) || e) }));
 
 onmessage = (e) => {
-  const { bitmap, id } = e.data;
-  if (!detector) { bitmap && bitmap.close && bitmap.close(); postMessage({ tipo: 'res', id, lista: [], ms: 0 }); return; }
+  const { bitmap, id, rec } = e.data;
+  if (!detector) { bitmap && bitmap.close && bitmap.close(); postMessage({ tipo: 'res', id, rec, lista: [], ms: 0 }); return; }
   const W = bitmap.width, H = bitmap.height;
   const t0 = performance.now();
   let lista = [];
@@ -33,5 +33,5 @@ onmessage = (e) => {
     postMessage({ tipo: 'error', msg: String((err && err.message) || err) });
   }
   bitmap.close && bitmap.close();
-  postMessage({ tipo: 'res', id, lista, ms: Math.round(performance.now() - t0) });
+  postMessage({ tipo: 'res', id, rec, lista, ms: Math.round(performance.now() - t0) });
 };

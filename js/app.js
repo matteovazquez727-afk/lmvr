@@ -72,6 +72,29 @@ const ARRIBA = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q1 = new THREE.Quaternion();
 window.__nexo = { app, estado, camara, voz, musica, audio, manos, cuarto, renderer, cabeza, THREE, get modelo() { return modelo; }, get fichas() { return fichas; }, get dock() { return dock; }, get paneles() { return { pArchivo, pCalib, pResp, pMusica, pSub, pSalud, pEnergia, calibVista }; } };
 const idModelo = () => (IA.MODELOS_IA[estado.modelo] || IA.MODELOS_IA.rapido).id;
+// si el modelo elegido no está o está saturado, se prueba una vez el otro
+const idRespaldo = () => (estado.modelo === 'listo' ? IA.MODELOS_IA.rapido : IA.MODELOS_IA.listo).id;
+const avisoReintento = (err, ms) => subtitulo('sistema', ms ? 'Reintentando… ' + err.message : 'Probando con el otro modelo… ' + err.message, 3);
+
+// Jarvis dice la causa real del error (y la deja escrita) en vez de un aviso genérico
+const FRASES_ERROR = {
+  credito: 'Su cuenta de Claude no tiene saldo, señor. Agregue créditos en la Console.',
+  clave: 'La clave de Claude no es válida, señor. Cópiela otra vez en la portada.',
+  permiso: 'Su clave no tiene permiso para eso, señor.',
+  modelo: 'Ese modelo de Claude no está disponible en su cuenta, señor.',
+  limite: 'Llegó al límite de peticiones por minuto, señor. Deme unos segundos.',
+  saturado: 'Los servidores de Claude están saturados, señor. Intente en un momento.',
+  servidor: 'Los servidores de Claude fallaron, señor. Intente otra vez.',
+  foto: 'No pude leer la foto, señor. Intente otra vez.',
+};
+function decirError(e) {
+  const msg = e?.message || String(e);
+  app.errorIA = true; app.ultimoError = { msg, tipo: e?.tipo || 'otro', t: Date.now() };
+  subtitulo('sistema', msg, 9);
+  if (e?.tipo === 'red') { frase('sinred'); return; }
+  const f = FRASES_ERROR[e?.tipo];
+  if (f && voz.hablaLista) voz.decir(f, { interrumpir: true }); else frase('error');
+}
 const alUso = (u) => { app.uso.tokens += (u.entrada || 0) + (u.salida || 0); };
 const adelanteHoriz = () => _v3.set(adelante.x, 0, adelante.z).normalize();
 
@@ -161,7 +184,7 @@ function datosSistemas() {
     { id: 'manos', nombre: 'MANOS', ok: app.modo === 'xr' ? manosAct / 2 : 1, texto: app.modo === 'xr' ? (manosAct === 2 ? 'DOS' : manosAct === 1 ? 'UNA' : 'SIN MANOS') : 'PANTALLA' },
     { id: 'mapa', nombre: 'MAPA', ok: cuarto.hayDatos ? 1 : app.modo === 'xr' ? 0.45 : 1, texto: cuarto.hayDatos ? cuarto.cuenta + ' OBJETOS' : app.modo === 'xr' ? 'SIN SPACE SETUP' : '—' },
     { id: 'oido', nombre: 'OÍDO', ok: voz.micOk ? (voz.oidoListo ? 1 : 0.6) : 0, texto: voz.micOk ? (app.oyendo ? 'OYENDO' : voz.oidoListo ? '«' + estado.nombre.toUpperCase() + '»' : 'CARGANDO') : 'SIN MICRÓFONO' },
-    { id: 'ia', nombre: 'NÚCLEO IA', ok: estado.clave ? (app.errorIA ? 0.4 : 1) : 0, texto: estado.clave ? (app.errorIA ? 'ERROR' : estado.modelo === 'listo' ? 'SONNET' : 'HAIKU') : 'SIN CLAVE' },
+    { id: 'ia', nombre: 'NÚCLEO IA', ok: estado.clave ? (app.errorIA ? 0.4 : 1) : 0, texto: estado.clave ? (app.errorIA ? ({ credito: 'SIN SALDO', clave: 'CLAVE MALA', limite: 'LÍMITE', saturado: 'SATURADO', red: 'SIN RED', modelo: 'SIN MODELO' }[app.ultimoError?.tipo] || 'ERROR') : estado.modelo === 'listo' ? 'SONNET' : 'HAIKU') : 'SIN CLAVE' },
   ];
   return s;
 }
@@ -330,12 +353,12 @@ async function preguntarFicha(f, id) {
   f.pregunta = q; f.respuestas[id] = q; f.sucio = true;
   app.uso.consultas++;
   try {
-    const t = await IA.preguntarSobre({ clave: estado.clave, modelo: idModelo(), img64: f.img64, ficha: f.datos, pregunta: P.texto, nombre: estado.nombre, onTexto: (x) => { q.respuesta = IA.leerRespuesta(x).respuesta; f.sucio = true; }, onUso: alUso });
+    const t = await IA.preguntarSobre({ clave: estado.clave, modelo: idModelo(), respaldo: idRespaldo(), onReintento: avisoReintento, img64: f.img64, ficha: f.datos, pregunta: P.texto, nombre: estado.nombre, onTexto: (x) => { q.respuesta = IA.leerRespuesta(x).respuesta; f.sucio = true; }, onUso: alUso });
     const r = IA.leerRespuesta(t);
     q.respuesta = r.respuesta; q.estado = 'listo'; f.sucio = true;
     voz.decir(r.voz || r.respuesta);
   } catch (e) {
-    q.respuesta = e.message; q.estado = 'error'; delete f.respuestas[id]; f.sucio = true; audio.sonido('error');
+    q.respuesta = e.message; q.estado = 'error'; delete f.respuestas[id]; f.sucio = true; audio.sonido('error'); decirError(e);
   }
 }
 
@@ -378,7 +401,8 @@ function analizarSenalado(o) {
   if (camara.ok && fueraDeVista(pr)) { frase('nover'); subtitulo('sistema', 'Gire la cabeza hacia el objeto.'); return null; }
   audio.sonido('fijar');
   const f = new Ficha({ modo: 'señalar', ancla: o.punto, mano: o.mano || null, etiquetaLocal: o.det?.es || '', scoreLocal: o.det?.score || 0, etiquetaCuarto: o.item?.etiqueta || '', dist: o.dist || 0, sinCamara: !camara.ok });
-  const cap = camara.ok ? camara.capturar(pr.u, pr.v) : null;
+  const cu = o.det ? o.det.x + o.det.w / 2 : pr?.u, cv = o.det ? o.det.y + o.det.h / 2 : pr?.v;
+  const cap = camara.ok ? camara.capturar(cu, cv) : null;
   const medida = o.det && pr ? camara.medida(o.det, pr.z) : o.item ? 'según el mapa del cuarto: ' + cuarto.medidas(o.item) : '';
   correrAnalisis(f, cap, { modo: 'señalar', medida });
   return f;
@@ -411,21 +435,21 @@ async function correrAnalisis(f, cap, extra) {
   app.uso.consultas++;
   try {
     const texto = await IA.analizar({
-      clave: estado.clave, modelo: idModelo(), nombre: estado.nombre, img64: cap?.img64, modo: extra.modo, mano: extra.mano,
+      clave: estado.clave, modelo: idModelo(), respaldo: idRespaldo(), onReintento: avisoReintento, nombre: estado.nombre, img64: cap?.img64, modo: extra.modo, mano: extra.mano,
       etiquetaLocal: f.etiquetaLocal, etiquetaCuarto: f.etiquetaCuarto, dist: f.dist, medida: extra.medida,
       onTexto: (t) => { f.datos = IA.leerFicha(t); f.sucio = true; }, onUso: alUso,
     });
     f.datos = IA.leerFicha(texto, true);
     if (!f.datos.nombre) throw new Error('La respuesta llegó incompleta. Intente otra vez.');
-    f.estado = 'listo'; f.sucio = true; app.errorIA = false;
+    f.estado = 'listo'; f.sucio = true; app.errorIA = false; app.ultimoError = null;
     audio.sonido('listo');
     voz.decir(f.datos.voz || f.datos.nombre);
     if (f.datos.modelo) mostrarModelo(f.datos.modelo, f);
     archivar(f);
     app.ultimaFicha = f;
   } catch (e) {
-    f.fallar(e.message); app.errorIA = true; audio.sonido('error');
-    frase(/conexi|internet/i.test(e.message) ? 'sinred' : 'error');
+    f.fallar(e.message); audio.sonido('error');
+    decirError(e);
   }
 }
 
@@ -592,12 +616,67 @@ function objetivoRayo(h, mallas) {
   }
   if (!mejor) {
     const w = cuarto.lanzar(h.rayoOrigen, h.rayoDir, 8);
-    mejor = w ? { tipo: 'mundo', ...w } : { tipo: 'aire', punto: h.rayoOrigen.clone().addScaledVector(h.rayoDir, 1.2), dist: 1.2 };
-    const pr = camara.ok ? camara.proyectar(mejor.punto, cabeza) : null;
-    mejor.uv = pr;
-    mejor.det = pr && !fueraDeVista(pr) ? camara.buscar(pr.u, pr.v) : null;
+    // el primer objeto detectado que cruza el rayo: la mira se queda sobre él, aunque esté más cerca que la pared
+    const r = buscarEnRayo(h, w ? w.dist + 0.08 : 3);
+    if (r && (!w || r.t < w.dist - 0.03)) {
+      mejor = { tipo: 'aire', punto: h.rayoOrigen.clone().addScaledVector(h.rayoDir, r.t), dist: r.t, uv: r.uv, det: r.det };
+    } else {
+      mejor = w ? { tipo: 'mundo', ...w } : { tipo: 'aire', punto: h.rayoOrigen.clone().addScaledVector(h.rayoDir, AIRE), dist: AIRE };
+      const pr = camara.ok ? camara.proyectar(mejor.punto, cabeza) : null;
+      mejor.uv = pr;
+      mejor.det = r?.det || (pr && !fueraDeVista(pr) ? camara.buscar(pr.u, pr.v, { sinPersonas: true }) : null);
+    }
   }
   return mejor;
+}
+
+// Recorre el rayo (de 20 cm a «maxT») viendo dónde cae cada punto en la cámara. De los objetos que cruza,
+// se queda con el que el rayo atraviesa más por el centro, prefiriendo cosas chicas a superficies grandes
+// (la mesa no le gana al vaso que está encima). Las manos (detectadas como «persona») no cuentan.
+const AIRE = 0.75; // sin nada detectado ni mapa, la mira queda a esta distancia
+const SUPERFICIES = new Set(['dining table', 'bed', 'couch', 'bench']);
+function dentroDe(d, u, v, m = 0.012) { return u >= d.x - m && u <= d.x + d.w + m && v >= d.y - m && v <= d.y + d.h + m; }
+function buscarEnRayo(h, maxT) {
+  if (!camara.ok || !camara.det.length || performance.now() - camara.tDet > 1500) return null;
+  const T0 = 0.2, N = 36, tope = Math.max(maxT, 0.3);
+  const en = (t) => camara.proyectar(_v3.copy(h.rayoOrigen).addScaledVector(h.rayoDir, t), cabeza);
+  const dnDe = (d, pr) => Math.hypot((pr.u - d.x - d.w / 2) / (d.w / 2 + 0.012), (pr.v - d.y - d.h / 2) / (d.h / 2 + 0.012));
+  const ts = [], cand = new Map();
+  for (let k = 0; k <= N; k++) {
+    const t = T0 * Math.pow(tope / T0, k / N);
+    const pr = en(t);
+    if (!pr || pr.z < 0.1 || fueraDeVista(pr)) continue;
+    const i = ts.push(t) - 1;
+    for (const d of camara.det) {
+      if (d.nombre === 'person' || !dentroDe(d, pr.u, pr.v)) continue;
+      const dn = dnDe(d, pr), c = cand.get(d);
+      if (!c) cand.set(d, { iEntra: i, iMin: i, dn, uv: pr });
+      else if (dn < c.dn) { c.dn = dn; c.iMin = i; c.uv = pr; }
+    }
+  }
+  let mejor = null, costo = Infinity;
+  for (const [d, c] of cand) {
+    const k = c.dn + 1.6 * Math.sqrt(d.w * d.h) + (SUPERFICIES.has(d.nombre) ? 0.6 : 0) - 0.3 * d.score;
+    if (k < costo) { costo = k; mejor = [d, c]; }
+  }
+  if (!mejor) return null;
+  const [d, c] = mejor;
+  // profundidad: donde el rayo pasa más cerca del centro del objeto (ahí suele estar de verdad);
+  // si sigue acercándose hasta el final (apunta casi en línea con la vista), un poco después de entrar
+  let t, uv = c.uv;
+  if (c.iMin === ts.length - 1) t = Math.min(ts[c.iEntra] + 0.5, 1.5);
+  else {
+    let a = ts[Math.max(c.iEntra, c.iMin - 1)], b = ts[Math.min(ts.length - 1, c.iMin + 1)];
+    for (let j = 0; j < 6; j++) {
+      const m1 = a + (b - a) / 3, m2 = b - (b - a) / 3, p1 = en(m1), p2 = en(m2);
+      if (!p1 || !p2) break;
+      if (dnDe(d, p1) < dnDe(d, p2)) b = m2; else a = m1;
+    }
+    t = (a + b) / 2;
+  }
+  t = Math.max(ts[c.iEntra], Math.min(t, tope));
+  uv = en(t) || uv;
+  return { det: d, t, uv };
 }
 
 const hoverPrevio = new Map();
@@ -640,7 +719,7 @@ function interaccionManos(dt) {
     }
     // 3) agarrando un objeto real
     if (h.agarre && !h.pellizco) { procesarAgarre(h, dt); h.ocultarRayo(); continue; }
-    h.progreso.visible = false;
+    h.progreso.visible = false; h.tTomar = 0;
     // 4) rayo (con la mano abajo y apuntando al suelo no se muestra: así no estorba ni pellizca por accidente)
     if (h.rayoDir.y < -0.6 && posCabeza.y - h.rayoOrigen.y > 0.35) { h.ocultarRayo(); h.objetivo = null; continue; }
     // la mano que sostiene el menú en la palma tampoco apunta
@@ -652,9 +731,10 @@ function interaccionManos(dt) {
     if (o.tipo === 'panel' && o.boton) hovers.set(o.panel, o.boton.id);
     if (o.tipo === 'mundo' || o.tipo === 'aire') {
       if (o.item && !o.item.global && !o.item.superficie && !resaltado) resaltado = o.item;
-      const titulo = o.det ? o.det.es : o.item?.etiqueta || '';
+      if (o.uv && !fueraDeVista(o.uv)) camara.ponerFoco(o.det ? o.det.x + o.det.w / 2 : o.uv.u, o.det ? o.det.y + o.det.h / 2 : o.uv.v);
+      const titulo = o.det ? o.det.es : o.item?.etiqueta || (h.tQuieto > 0.5 && o.uv && !fueraDeVista(o.uv) ? '¿Qué es esto?' : '');
       if (titulo && !app.calibrando) {
-        const sub = o.det ? Math.round(o.det.score * 100) + '% · ' + o.dist.toFixed(1) + ' m · PELLIZQUE = ANALIZAR' : (cuarto.medidas(o.item) || o.dist.toFixed(1) + ' m') + ' · PELLIZQUE';
+        const sub = o.det ? Math.round(o.det.score * 100) + '% · ' + o.dist.toFixed(1) + ' m · PELLIZQUE = ANALIZAR' : o.item ? (cuarto.medidas(o.item) || o.dist.toFixed(1) + ' m') + ' · PELLIZQUE' : 'PELLIZQUE PARA ANALIZAR';
         etq.poner(titulo, sub);
         etq.visible = true;
         const esc = clamp(o.dist * 0.85, 0.5, 2.2);
@@ -688,29 +768,39 @@ function alPellizcar(h, o) {
   if (o.tipo === 'panel') { if (o.boton) clic(o.panel, o.boton.id); return; }
   if (o.tipo === 'modelo') { agarrarModelo(h, 'lejos', o.dist); return; }
   if (app.calibrando) { app.calibPunto = o.punto.clone(); audio.sonido('fijar'); return; }
+  // así no se analiza solo: la mano tiene que estar apuntando firme y no recién haber analizado algo
+  if (h.velAng > 70) return;
+  if (app.t - (app.tUltimoAnalisis ?? -99) < 2.5) return;
+  app.tUltimoAnalisis = app.t;
   analizarSenalado({ punto: o.punto, dist: o.dist, item: o.item, det: o.det, uv: o.uv, mano: h });
 }
 
+const T_TOMAR = 1.4;
 function procesarAgarre(h, dt) {
   const pr = camara.ok ? camara.proyectar(h.palma, cabeza) : null;
   const det = pr && !fueraDeVista(pr) ? camara.buscar(pr.u, pr.v, { sinPersonas: true, margen: 0.06 }) : null;
   const etq = etiquetasMano[h.i];
-  if (h.tAgarre > 0.12) {
+  // cuenta solo si la mano está enfrente, a la vista y quieta, como enseñando el objeto
+  const dCab = h.palma.distanceTo(posCabeza);
+  const mostrando = dCab > 0.18 && dCab < 0.62 && h.palma.y > posCabeza.y - 0.5 && h.velPalma.length() < 0.25 &&
+    (!pr || (pr.u > 0.12 && pr.u < 0.88 && pr.v > 0.08 && pr.v < 0.92));
+  h.tTomar = mostrando ? (h.tTomar || 0) + dt : 0;
+  if (h.tTomar > 0.3) {
     etq.poner(det ? det.es : 'Objeto en la mano', h.agarreDisparado ? 'ANALIZADO' : estado.autoTomar ? 'SOSTENGA PARA ANALIZAR' : 'DIGA «' + estado.nombre.toUpperCase() + ', ¿QUÉ ES ESTO?»');
     etq.visible = true;
     etq.grupo.position.copy(h.palma).addScaledVector(ARRIBA, 0.12).addScaledVector(_v1.copy(posCabeza).sub(h.palma).normalize(), 0.05);
     etq.grupo.lookAt(posCabeza); etq.grupo.scale.setScalar(0.6);
     if (det && pr) marcoDeteccion(marcosDet[h.i], det, pr.z);
   }
-  const prog = clamp(h.tAgarre / 0.9, 0, 1);
-  h.progreso.visible = estado.autoTomar && !h.agarreDisparado && h.tAgarre > 0.12;
+  const prog = clamp(h.tTomar / T_TOMAR, 0, 1);
+  h.progreso.visible = estado.autoTomar && !h.agarreDisparado && h.tTomar > 0.3;
   if (h.progreso.visible) {
     h.progreso.geometry = geosProgreso[Math.round(prog * 24)];
     h.progreso.position.copy(h.palma).addScaledVector(h.normalPalma, -0.02);
     h.progreso.lookAt(posCabeza);
   }
-  if (estado.autoTomar && h.tAgarre >= 0.9 && !h.agarreDisparado) {
-    h.agarreDisparado = true; h.progreso.visible = false;
+  if (estado.autoTomar && h.tTomar >= T_TOMAR && !h.agarreDisparado && app.t - (app.tUltimoTomar ?? -99) > 6) {
+    h.agarreDisparado = true; h.progreso.visible = false; app.tUltimoTomar = app.t;
     analizarTomado(h, det, pr);
   }
 }
@@ -894,17 +984,31 @@ voz.alComando = async (texto, info = {}) => {
   } catch (e) { subtitulo('sistema', e.message); }
 };
 
+// «una canción de Bad Bunny» → «bad bunny»; «a Queen» → «queen»; «la rola de…», «algo de…», «éxitos de…»
+function limpiarMusica(q) {
+  let s = ' ' + q + ' ';
+  s = s.replace(/^\s*(?:a|al)\s+/, ' ');
+  s = s.replace(/^\s*(?:(?:la|una|unas|un|el|los|las|algo|algunas?|un poco|lo mejor|lo nuevo|puros|puras|mis)\s+)?(?:(?:musica|cancion|canciones|rola|rolas|tema|temas|exitos|exito|disco|album|playlist|video)\s+)?(?:(?:de|del|de la|de los|de las)\s+)?/, ' ');
+  s = s.replace(/\s+(?:en youtube|en spotify)\s*$/, ' ');
+  return s.replace(/\s+/g, ' ').trim();
+}
+const VERBO_MUSICA = /^(?:(?:puedes|podrias|quiero que|me|nos|oye|ahora)\s+)*(?:pon(?:me|le|ga|gas|er|erme|es)?|reproduce(?:me)?|reproducir|toca(?:me)?|tocar|quiero (?:escuchar|oir)|escuchar|oir|busca(?:me)?|pon a sonar|ponme a sonar|dale play a)\s+(.*)$/;
+const NO_ES_MUSICA = /\b(modelo|holograma|hud|paneles|interfaz|etiquetas|archivo|tamano real|calibr\w*|volumen|pausa|silencio)\b/;
+
 async function comandoLocal(n) {
   let m;
   const hecho = () => frase('hecho');
-  if ((m = n.match(/^(?:pon(?:me|le|ga)?|reproduce|reproducir|toca(?:me)?|quiero (?:escuchar|oir)|escuchar|ponme la|pon la)\s+(.*)$/))) {
-    let q = m[1].replace(/^(?:la |una |unas |algo de |algunas? )?(?:musica|cancion|canciones|rola|rolas)\s*(?:de |del |de la )?/, '').replace(/\s+en youtube$/, '').trim();
-    if (/^(?:la )?radio\b/.test(q)) { radio(q.replace(/^(?:la )?radio\s*(?:de |del )?/, '') || 'pop'); return true; }
-    if (/^(etiquetas)$/.test(q)) { estado.etiquetas = true; guardar(); hecho(); return true; }
-    if (/^(el )?(hud|paneles)$/.test(q)) { ponerHud(true); return true; }
+  n = n.replace(new RegExp('^(?:' + normal(estado.nombre) + '|jarvis|yarvis|harvis)\\s+'), '');
+  if ((m = n.match(VERBO_MUSICA) || n.match(/^((?:musica|cancion|canciones|rolas?|algo) (?:de|del) .+)$/)) && !NO_ES_MUSICA.test(m[1])) {
+    const resto = m[1];
+    if (/^(?:la |una )?radio\b/.test(resto)) { radio(resto.replace(/^(?:la |una )?radio\s*(?:de |del )?/, '') || 'pop'); return true; }
+    let q = limpiarMusica(resto);
     if (!q || /^(musica|algo|la musica)$/.test(q)) { if (musica.modo === 'pausa') { musica.reanudar(); hecho(); return true; } q = 'lofi hip hop para concentrarse'; }
     pedirMusica(q); return true;
   }
+  if (/^(?:pon(?:le)? )?(?:pausa|pausala|pausar)$/.test(n)) { musica.pausar(); frase('pausa'); return true; }
+  if (/^pon (?:las )?etiquetas$/.test(n)) { estado.etiquetas = true; guardar(); hecho(); return true; }
+  if (/^pon (?:el )?(?:hud|paneles)$/.test(n)) { ponerHud(true); return true; }
   if (/\b(quita|apaga|cierra|deten|detener)\b.*\b(musica|radio|cancion)\b/.test(n)) { musica.detener(); hecho(); return true; }
   if (/\b(pausa|pausar|pausala|para|pare|silencia)\b.*\b(musica|cancion|rola|radio)\b/.test(n) || /^(pausa|pausala|pausar)$/.test(n)) { musica.pausar(); frase('pausa'); return true; }
   if (/\b(continua|sigue|reanuda|play)\b.*\b(musica|cancion|rola)\b/.test(n) || /^(continua|reanuda|play|dale play)$/.test(n)) { musica.reanudar(); hecho(); return true; }
@@ -951,15 +1055,29 @@ function escanearCuarto() {
   }, 1800);
 }
 
+// por qué YouTube no sonó (se le dice al usuario y se pone radio en su lugar)
+const MOTIVO_YT = {
+  credito: 'su cuenta de Claude no tiene saldo', clave: 'la clave de Claude no sirve', permiso: 'la búsqueda web está apagada en la Console',
+  limite: 'llegó al límite de peticiones', saturado: 'Claude está saturado', servidor: 'fallaron los servidores de Claude', red: 'no hay internet',
+  modelo: 'el modelo no está disponible', vacio: 'no encontré el video', yt: 'YouTube no quiso reproducirlo aquí', otro: 'falló la búsqueda',
+};
 async function pedirMusica(q) {
   frase('buscando');
-  subtitulo('sistema', 'Buscando: ' + q.charAt(0).toUpperCase() + q.slice(1));
+  const bonito = q.charAt(0).toUpperCase() + q.slice(1);
+  subtitulo('sistema', 'Buscando: ' + bonito);
   const r = await musica.pedir(q);
-  if (r.ok) {
+  if (r.ok && !r.radio) {
     // al terminar la frase, el subtítulo deja el nombre de la canción
-    Promise.resolve(frase(r.radio ? 'radio' : 'musica')).then(() => subtitulo(estado.nombre, (r.radio ? 'Radio: ' : 'Reproduciendo: ') + musica.titulo, 5));
-    if (r.aviso) setTimeout(() => subtitulo('sistema', r.aviso, 7), 5200);
-  } else { frase('nomusica'); if (r.error) subtitulo('sistema', r.error, 7); }
+    Promise.resolve(frase('musica')).then(() => subtitulo(estado.nombre, 'Reproduciendo: ' + musica.titulo, 5));
+  } else if (r.ok) {
+    const motivo = r.avisoErr ? MOTIVO_YT[r.avisoErr.tipo] || MOTIVO_YT.otro : '';
+    const dicho = (motivo ? 'No pude con YouTube: ' + motivo + '. ' : '') + (r.generica ? 'No hallé radio de ' + bonito + ', puse una estación popular, señor.' : 'Puse radio, señor.');
+    if (voz.hablaLista) voz.decir(dicho); else frase('radio');
+    subtitulo('sistema', (r.avisoErr ? 'YouTube: ' + r.avisoErr.message + ' · ' : '') + musica.titulo, 9);
+  } else {
+    if (r.avisoErr && ['credito', 'clave', 'permiso', 'limite', 'red'].includes(r.avisoErr.tipo)) decirError(r.avisoErr); else frase('nomusica');
+    if (r.error) subtitulo('sistema', r.error, 7);
+  }
 }
 async function radio(q) {
   frase('radio');
@@ -967,9 +1085,9 @@ async function radio(q) {
   if (!r.ok) frase('nomusica');
 }
 musica.buscarYoutube = async (q) => {
-  if (!estado.clave) throw new Error('Sin clave de la Console: pongo radio en su lugar.');
+  if (!estado.clave) throw Object.assign(new Error('Sin clave de la Console: pongo radio en su lugar.'), { tipo: 'clave' });
   app.uso.consultas++;
-  return IA.buscarEnYoutube({ clave: estado.clave, modelo: IA.MODELOS_IA.rapido.id, consulta: q, onUso: alUso });
+  return IA.buscarEnYoutube({ clave: estado.clave, modelo: IA.MODELOS_IA.rapido.id, respaldo: IA.MODELOS_IA.listo.id, consulta: q, onUso: alUso });
 };
 musica.alCambio = () => { pMusica.redibujar(); actualizarPortada(); };
 
@@ -985,7 +1103,7 @@ async function charlarConClaude(texto) {
   app.uso.consultas++;
   try {
     const t = await IA.charlar({
-      clave: estado.clave, modelo: idModelo(), nombre: estado.nombre, texto, img64: img, historial: app.historial.slice(-3), contexto: ultimo + musicaTxt,
+      clave: estado.clave, modelo: idModelo(), respaldo: idRespaldo(), onReintento: avisoReintento, nombre: estado.nombre, texto, img64: img, historial: app.historial.slice(-3), contexto: ultimo + musicaTxt,
       onTexto: (x) => { pResp.respuesta = IA.leerCharla(x).respuesta; }, onUso: alUso,
     });
     const r = IA.leerCharla(t);
@@ -994,10 +1112,10 @@ async function charlarConClaude(texto) {
     voz.decir(r.voz || r.respuesta);
     app.historial.push({ u: texto, r: r.respuesta }); if (app.historial.length > 6) app.historial.shift();
     ejecutarAccion(r.accion, r.arg);
-    app.errorIA = false;
+    app.errorIA = false; app.ultimoError = null;
   } catch (e) {
     pResp.respuesta = e.message; pResp.cargando = false; pResp.hasta = app.t + 8; pResp.redibujar();
-    app.errorIA = true; frase(/conexi|internet/i.test(e.message) ? 'sinred' : 'error');
+    decirError(e);
   }
 }
 function ejecutarAccion(a, arg) {
@@ -1248,7 +1366,8 @@ renderer.setAnimationLoop((ms, frame) => {
 function avisoPortal(t) { const a = $('estXR'); if (a) { a.textContent = t; a.className = 'estado mal'; } }
 function marcar(id, ok, txt) { const e = $(id); if (!e) return; e.textContent = txt; e.className = 'estado ' + (ok === true ? 'bien' : ok === false ? 'mal' : ''); }
 function actualizarPortada() {
-  marcar('estClave', estado.clave ? true : null, estado.clave ? 'Clave guardada en este visor.' : 'Sin clave: Jarvis podrá ver y hablar, pero no analizar ni buscar música en YouTube.');
+  if (estado.clave && app.ultimoError && Date.now() - app.ultimoError.t < 3600e3) marcar('estClave', false, 'Último error: ' + app.ultimoError.msg);
+  else marcar('estClave', estado.clave ? true : null, estado.clave ? 'Clave guardada en este visor.' : 'Sin clave: Jarvis podrá ver y hablar, pero no analizar ni buscar música en YouTube.');
   marcar('estCam', camara.ok ? true : null, camara.ok ? 'Cámara: ' + camara.etiqueta + ' (' + camara.ancho + '×' + camara.alto + ')' + (camara.detListo ? ' · detector listo' : camara.detError ? ' · detector: ' + camara.detError : ' · cargando detector…') : camara.error || 'Cámara sin activar.');
   marcar('estMic', voz.micOk ? true : null, voz.micOk ? 'Micrófono activo.' : 'Micrófono sin activar.');
   marcar('estEntreno', estado.plantillas.length >= 2 ? true : null, estado.plantillas.length >= 2 ? '«' + estado.nombre + '» entrenado. Pruébalo: di «' + estado.nombre + '».' : 'Sin entrenar (también funciona, pero gasta más del visor).');
@@ -1290,7 +1409,7 @@ function iniciarPortada() {
   $('btnProbarClave').onclick = async () => {
     if (!estado.clave) { marcar('estClave', false, 'Primero guarda la clave.'); return; }
     marcar('estClave', null, 'Probando…');
-    try { await IA.probarClave(estado.clave, idModelo()); marcar('estClave', true, 'Conexión con Claude correcta (' + (IA.MODELOS_IA[estado.modelo] || IA.MODELOS_IA.rapido).nombre + ').'); }
+    try { await IA.probarClave(estado.clave, idModelo()); app.ultimoError = null; app.errorIA = false; marcar('estClave', true, 'Conexión con Claude correcta (' + (IA.MODELOS_IA[estado.modelo] || IA.MODELOS_IA.rapido).nombre + ').'); }
     catch (e) { marcar('estClave', false, e.message); }
   };
   modeloSel.onchange = () => { estado.modelo = modeloSel.value; guardar(); };

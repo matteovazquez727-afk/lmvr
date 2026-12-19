@@ -31,8 +31,8 @@ Para que Jarvis sepa dónde están las paredes y muebles, ten hecho el *Space Se
 
 ## Gestos (sin controles)
 
-- **Señalar + pellizcar**: analiza lo que apuntas. Antes de pellizcar, el detector te dice gratis qué cree que es.
-- **Tomar un objeto real con la mano** y sostenerlo un segundo: lo analiza «en su mano» (la ficha te sigue).
+- **Señalar + pellizcar**: analiza lo que apuntas. La mira se queda sobre el objeto y el detector hace zoom donde apuntas para reconocerlo gratis. Si no lo reconoce, sale «¿Qué es esto?» y al pellizcar Claude lo identifica igual. Para que no se dispare solo, el pellizco solo cuenta con la mano firme (no moviéndola rápido) y no repite en menos de 2.5 segundos.
+- **Tomar un objeto real con la mano**, enseñarlo enfrente de ti y mantener la mano quieta 1.5 segundos (se llena un anillo): lo analiza «en su mano» y la ficha te sigue. Con la mano abajo o moviéndose no se activa.
 - **Modelo 3D**: pellizca para agarrarlo y moverlo; con **dos manos** lo escalas y giras. Botones: *Tamaño real*, *A la mano*, *Holograma/Color*, *Girar*.
 - **Botones**: tócalos con la punta del dedo, o apunta con el rayo y pellizca.
 - **Palma izquierda hacia ti**: menú rápido (*Hablar, Archivo, Calibrar, HUD, Música, Salir*).
@@ -43,7 +43,7 @@ Para que Jarvis sepa dónde están las paredes y muebles, ten hecho el *Space Se
 Di «Jarvis» y luego la orden (o todo junto: «Jarvis, pon música de…»).
 
 - «¿Qué es esto?», «analiza esto»
-- «Pon música de …», «pon la radio de …», «pausa la música», «siguiente», «súbele», «bájale»
+- Música: «pon Bohemian Rhapsody», «ponme algo de Bad Bunny», «quiero escuchar a Shakira», «reproduce la rola de…», «¿puedes poner…?», «pon la radio de rock», «pausa», «siguiente», «súbele», «bájale», «quita la música». Si YouTube no se puede (sin saldo o sin búsqueda web), Jarvis te dice por qué y pone radio por internet de ese artista o una estación popular.
 - «Muestra el modelo», «tamaño real», «cierra el modelo»
 - «Abre el archivo», «calibra», «oculta los paneles», «muestra los paneles», «cierra todo»
 - «¿Qué hora es?», «¿cómo está la batería?», «diagnóstico de la armadura»
@@ -54,7 +54,8 @@ Di «Jarvis» y luego la orden (o todo junto: «Jarvis, pon música de…»).
 
 - **El recuadro no cae sobre el objeto**: menú de la palma → **Calibrar**, pellizca un objeto y mueve el círculo con las flechas hasta que coincida.
 - **No te oye al decir «Jarvis»**: vuelve a grabar «Jarvis» en el portal en un lugar con poco ruido, o usa **Hablar** del menú de la palma.
-- **Dice que la búsqueda web está desactivada**: actívala en la configuración de la Console. Mientras tanto pone radio.
+- **Jarvis dice el motivo exacto** cuando Claude falla (también sale escrito y en el panel de la armadura, en «Núcleo IA»): sin saldo → agrega créditos en la Console; clave no válida → cópiala otra vez; límite de peticiones o servidores saturados → reintenta solo y, si sigue, prueba con el otro modelo.
+- **Dice que la búsqueda web está apagada**: actívala en la configuración de tu organización en la Console. Mientras tanto pone radio.
 - **YouTube no suena**: pone una estación de radio parecida en su lugar.
 - **Sin cámara**: revisa los permisos de la página en el navegador del Quest y que sea un Quest 3 o 3S actualizado.
 

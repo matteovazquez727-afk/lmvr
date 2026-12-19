@@ -38,21 +38,24 @@ export const musica = {
     this.modo = 'buscando'; this.titulo = consulta; this.avisar();
     const clave = normal(consulta);
     let lista = estado.musicaCache[clave];
-    let error = '';
+    let error = null; // por qué no sonó YouTube (para decírselo al usuario)
     if (!lista && this.buscarYoutube) {
-      try { lista = await this.buscarYoutube(consulta); } catch (e) { error = e.message; lista = null; }
+      try { lista = await this.buscarYoutube(consulta); } catch (e) { error = e; lista = null; }
       if (lista?.length) { estado.musicaCache[clave] = lista.slice(0, 6); const ks = Object.keys(estado.musicaCache); if (ks.length > 40) delete estado.musicaCache[ks[0]]; guardar(); }
+      else if (!error) error = Object.assign(new Error('No encontré ese video en YouTube.'), { tipo: 'vacio' });
     }
     if (lista?.length) {
       this.lista = lista; this.idx = 0; this.fuente = 'youtube';
       const ok = await this._tocarYT();
       if (ok) return { ok: true, titulo: this.titulo };
+      if (estado.musicaCache[clave] && !error) delete estado.musicaCache[clave];
+      error = error || Object.assign(new Error('YouTube no reprodujo el video en este navegador.'), { tipo: 'yt' });
     }
-    // respaldo: radio con esas palabras
+    // respaldo gratis: radio por internet con esas palabras (o una estación popular)
     const r = await this.radio(consulta, true);
-    if (r.ok) return { ok: true, titulo: this.titulo, radio: true, aviso: error };
+    if (r.ok) return { ok: true, titulo: this.titulo, radio: true, avisoErr: error, generica: r.generica };
     this.modo = 'error'; this.titulo = 'No encontré «' + consulta + '»'; this.avisar();
-    return { ok: false, error: error || 'No encontré esa música.' };
+    return { ok: false, error: error?.message || 'No encontré esa música.', avisoErr: error };
   },
 
   async _tocarYT() {
@@ -96,28 +99,37 @@ export const musica = {
 
   _vol() { return Math.round((this.bajado ? 0.28 : 1) * estado.volMusica); },
 
-  async radio(consulta, silencioso = false) {
-    this.modo = 'buscando'; this.titulo = 'Radio: ' + consulta; this.avisar();
-    const q = normal(consulta).replace(/\b(musica|radio|de|la|el|estacion|pon|ponme)\b/g, ' ').trim() || 'pop';
-    let estaciones = [];
+  // estaciones de Radio Browser (gratis); prueba varios servidores
+  async _buscarRadio(filtro) {
     for (const s of RADIO) {
       try {
-        const base = `https://${s}.api.radio-browser.info/json/stations/search?`;
-        const comun = 'hidebroken=true&order=clickcount&reverse=true&limit=25&is_https=true';
-        const [porTag, porNombre] = await Promise.all([
-          fetch(base + 'tag=' + encodeURIComponent(q) + '&' + comun).then((r) => r.json()).catch(() => []),
-          fetch(base + 'name=' + encodeURIComponent(q) + '&' + comun).then((r) => r.json()).catch(() => []),
-        ]);
-        estaciones = [...porNombre, ...porTag].filter((e) => /^https:/.test(e.url_resolved || '') && /mp3|aac|ogg/i.test(e.codec || 'mp3'));
-        break;
+        const r = await fetch(`https://${s}.api.radio-browser.info/json/stations/search?${filtro}&hidebroken=true&order=clickcount&reverse=true&limit=20&is_https=true`,
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(7000) : undefined });
+        if (!r.ok) continue;
+        const lista = await r.json();
+        return (Array.isArray(lista) ? lista : []).filter((e) => /^https:/.test(e.url_resolved || '') && /mp3|aac|ogg/i.test(e.codec || 'mp3'));
       } catch (e) { /* prueba otro servidor */ }
     }
+    return [];
+  },
+
+  async radio(consulta, silencioso = false) {
+    this.modo = 'buscando'; this.titulo = 'Radio: ' + consulta; this.avisar();
+    const q = normal(consulta).replace(/\b(musica|radio|de|del|la|el|los|las|estacion|pon|ponme|algo|una|un|cancion|canciones)\b/g, ' ').replace(/\s+/g, ' ').trim() || 'pop';
+    // primero el nombre completo (artista o estación), luego como género, luego palabra por palabra
+    const palabras = q.split(' ').filter((w) => w.length >= 4);
+    const intentos = ['name=' + encodeURIComponent(q), 'tag=' + encodeURIComponent(q)];
+    if (palabras.length > 1) for (const w of palabras) intentos.push('name=' + encodeURIComponent(w), 'tag=' + encodeURIComponent(w));
+    let estaciones = [], generica = false;
+    for (const f of intentos) { estaciones = await this._buscarRadio(f); if (estaciones.length) break; }
+    if (!estaciones.length) { estaciones = await this._buscarRadio('countrycode=MX&tag=pop'); generica = estaciones.length > 0; }
+    if (!estaciones.length) { estaciones = await this._buscarRadio('tag=pop'); generica = estaciones.length > 0; }
     if (!estaciones.length) { if (!silencioso) { this.modo = 'error'; this.titulo = 'Sin estaciones de «' + consulta + '»'; this.avisar(); } return { ok: false }; }
     this.lista = estaciones.slice(0, 8).map((e) => ({ url: e.url_resolved, titulo: (e.name || 'Radio').trim().slice(0, 60) }));
     this.idx = 0; this.fuente = 'radio';
     try { this.yt?.stopVideo?.(); } catch (e) { /* nada */ }
     for (; this.idx < this.lista.length; this.idx++) {
-      if (await this._tocarRadio(this.lista[this.idx])) return { ok: true };
+      if (await this._tocarRadio(this.lista[this.idx])) return { ok: true, generica };
     }
     if (!silencioso) { this.modo = 'error'; this.titulo = 'La radio no respondió'; this.avisar(); }
     return { ok: false };

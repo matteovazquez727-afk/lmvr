@@ -41,22 +41,31 @@ export const PREGUNTAS = {
   mas: { titulo: 'MÁS DATOS', texto: 'Dame 3 datos importantes más que no hayas dicho, en frases cortas.' },
 };
 
-// Mensajes de error que entiende una persona
-function errorLegible(status, cuerpo) {
-  const m = (cuerpo && (cuerpo.error?.message || '')) || '';
-  if (status === 401) return 'La clave no sirve. Revísala en la Console.';
-  if (status === 403) return 'Tu clave no tiene permiso para esto.';
-  if (status === 400 && /credit|balance|billing/i.test(m)) return 'Tu cuenta de la Console no tiene créditos.';
-  if (status === 400 && /image/i.test(m)) return 'La foto no se pudo leer. Intenta otra vez.';
-  if (status === 404 || /model/i.test(m) && status === 400) return 'Ese modelo no está disponible en tu cuenta. Cambia el modelo en la portada.';
-  if (status === 413) return 'La foto pesa demasiado.';
-  if (status === 429) return 'Demasiadas peticiones seguidas. Espera unos segundos.';
-  if (status === 529 || status === 503 || /overloaded/i.test(m)) return 'Claude está saturado. Intenta en un momento.';
-  return 'Error de Claude (' + status + ')' + (m ? ': ' + m.slice(0, 90) : '');
+// ---------- errores que entiende una persona ----------
+// tipo: clave · credito · permiso · modelo · foto · limite · saturado · servidor · red · otro
+export class ErrorIA extends Error {
+  constructor(msg, tipo = 'otro', status = 0) { super(msg); this.tipo = tipo; this.status = status; }
 }
+function errorDe(status, cuerpo) {
+  const m = String(cuerpo?.error?.message || ''), t = cuerpo?.error?.type || '';
+  const cod = status ? ' (' + status + ')' : '';
+  if (status === 401 || t === 'authentication_error') return new ErrorIA('La clave no sirve: cópiala otra vez de la Console' + cod + '.', 'clave', status);
+  if (/credit|balance|billing|purchase|payment/i.test(m)) return new ErrorIA('Tu cuenta de la Console no tiene saldo: agrega créditos en Billing' + cod + '.', 'credito', status);
+  if (status === 403 || t === 'permission_error') return new ErrorIA('Tu clave no tiene permiso para esto' + cod + (m ? ': ' + m.slice(0, 80) : '') + '.', 'permiso', status);
+  if (status === 404 || t === 'not_found_error' || (status === 400 && /model/i.test(m))) return new ErrorIA('Ese modelo no está disponible en tu cuenta' + cod + '.', 'modelo', status);
+  if (status === 413 || t === 'request_too_large') return new ErrorIA('La foto pesa demasiado' + cod + '.', 'foto', status);
+  if (status === 400 && /image/i.test(m)) return new ErrorIA('La foto no se pudo leer' + cod + '.', 'foto', status);
+  if (status === 429 || t === 'rate_limit_error') return new ErrorIA('Llegaste al límite de peticiones por minuto de tu cuenta' + cod + '.', 'limite', status);
+  if (status === 529 || status === 503 || t === 'overloaded_error' || /overloaded/i.test(m)) return new ErrorIA('Los servidores de Claude están saturados' + cod + '.', 'saturado', status);
+  if (status >= 500 || t === 'api_error') return new ErrorIA('Falla temporal de los servidores de Claude' + cod + '.', 'servidor', status);
+  return new ErrorIA('Error de Claude' + cod + (m ? ': ' + m.slice(0, 110) : '') + '.', 'otro', status);
+}
+const ESTADO_DE_TIPO = { overloaded_error: 529, rate_limit_error: 429, api_error: 500, authentication_error: 401, permission_error: 403, not_found_error: 404, invalid_request_error: 400, request_too_large: 413 };
+const REINTENTABLE = new Set(['limite', 'saturado', 'servidor', 'red']);
+const esperarMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Llama a la API con streaming. onTexto recibe el texto completo acumulado.
-export async function preguntarClaude({ clave, modelo, sistema, contenido, maxTokens = 1500, onTexto, onUso, signal }) {
+// Una sola petición con streaming. onTexto recibe el texto completo acumulado.
+async function unaPeticion({ clave, modelo, sistema, contenido, maxTokens, onTexto, onUso, signal }) {
   let r;
   try {
     r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -72,20 +81,24 @@ export async function preguntarClaude({ clave, modelo, sistema, contenido, maxTo
     });
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
-    throw new Error('Sin conexión con Claude. Revisa el internet.');
+    throw new ErrorIA('Sin conexión con Claude: revisa el internet del visor.', 'red');
   }
   if (!r.ok) {
     let cuerpo = null;
     try { cuerpo = await r.json(); } catch (e) { /* sin cuerpo */ }
-    throw new Error(errorLegible(r.status, cuerpo));
+    throw errorDe(r.status, cuerpo);
   }
   const lector = r.body.getReader();
   const dec = new TextDecoder();
   let buf = '', texto = '';
   for (;;) {
-    const { value, done } = await lector.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
+    let paso;
+    try { paso = await lector.read(); } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      const err = new ErrorIA('Se cortó la conexión con Claude.', 'red'); err.conTexto = texto.length > 0; throw err;
+    }
+    if (paso.done) break;
+    buf += dec.decode(paso.value, { stream: true });
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const linea = buf.slice(0, i).trim();
@@ -101,11 +114,37 @@ export async function preguntarClaude({ clave, modelo, sistema, contenido, maxTo
       } else if (ev.type === 'message_delta' && ev.usage) {
         onUso?.({ entrada: 0, salida: ev.usage.output_tokens || 0 });
       } else if (ev.type === 'error') {
-        throw new Error(errorLegible(ev.error?.type === 'overloaded_error' ? 529 : 500, ev));
+        const err = errorDe(ESTADO_DE_TIPO[ev.error?.type] || 500, ev); err.conTexto = texto.length > 0; throw err;
       }
     }
   }
   return texto;
+}
+
+// Llama a Claude; si el servidor está saturado o hay límite, reintenta solo (hasta 2 veces)
+// y, si el modelo no está o sigue saturado, prueba una vez con el otro modelo («respaldo»).
+export async function preguntarClaude({ clave, modelo, respaldo, sistema, contenido, maxTokens = 1500, onTexto, onUso, onReintento, signal }) {
+  let intentos = 0, modeloAct = modelo, cambiado = false;
+  for (;;) {
+    try {
+      return await unaPeticion({ clave, modelo: modeloAct, sistema, contenido, maxTokens, onTexto, onUso, signal });
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      const err = e instanceof ErrorIA ? e : new ErrorIA(String(e?.message || e), 'otro');
+      if (err.conTexto) throw err; // ya había llegado parte de la respuesta: no se repite
+      if (!cambiado && respaldo && respaldo !== modeloAct && (err.tipo === 'modelo' || (err.tipo === 'saturado' && intentos >= 1))) {
+        cambiado = true; modeloAct = respaldo; onReintento?.(err, 0); continue;
+      }
+      if (REINTENTABLE.has(err.tipo) && intentos < 2) {
+        intentos++;
+        const ms = err.tipo === 'limite' ? 4000 * intentos : 1200 * intentos;
+        onReintento?.(err, ms);
+        await esperarMs(ms);
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 // Contenido del mensaje para el análisis principal
@@ -133,11 +172,11 @@ export async function analizar(opts) {
   return preguntarClaude({ ...opts, sistema: sistemaAnalisis(opts.nombre || 'Jarvis'), contenido: contenidoAnalisis(opts), maxTokens: 1600 });
 }
 
-export async function preguntarSobre({ clave, modelo, img64, ficha, pregunta, onTexto, onUso, signal, nombre }) {
+export async function preguntarSobre({ clave, modelo, respaldo, img64, ficha, pregunta, onTexto, onUso, onReintento, signal, nombre }) {
   const partes = [];
   if (img64) partes.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img64 } });
   partes.push({ type: 'text', text: `Objeto ya identificado: ${ficha.nombre || 'desconocido'} (${ficha.tipo || 'sin tipo'}). Pregunta del usuario: ${pregunta}` });
-  return preguntarClaude({ clave, modelo, sistema: sistemaPregunta(nombre || 'Jarvis'), contenido: partes, maxTokens: 400, onTexto, onUso, signal });
+  return preguntarClaude({ clave, modelo, respaldo, sistema: sistemaPregunta(nombre || 'Jarvis'), contenido: partes, maxTokens: 400, onTexto, onUso, onReintento, signal });
 }
 
 const sistemaCharla = (nombre) => `Eres ${nombre}, la inteligencia artificial del visor de realidad mixta del usuario: un mayordomo-ingeniero elegante, con humor seco, que habla español de México y de vez en cuando le dice "señor" (no en cada frase).
@@ -155,7 +194,7 @@ VOZ: lo que dirás en voz alta (máx. 25 palabras)
 ACCION: una de las acciones de arriba
 No inventes datos que no puedas sustentar; si no sabes, dilo con elegancia.`;
 
-export async function charlar({ clave, modelo, nombre, texto, img64, historial = [], contexto = '', onTexto, onUso, signal }) {
+export async function charlar({ clave, modelo, respaldo, nombre, texto, img64, historial = [], contexto = '', onTexto, onUso, onReintento, signal }) {
   const partes = [];
   if (img64) partes.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img64 } });
   let t = '';
@@ -163,7 +202,7 @@ export async function charlar({ clave, modelo, nombre, texto, img64, historial =
   if (contexto) t += contexto + '\n\n';
   t += 'El usuario dice: «' + texto + '»';
   partes.push({ type: 'text', text: t });
-  return preguntarClaude({ clave, modelo, sistema: sistemaCharla(nombre || 'Jarvis'), contenido: partes, maxTokens: 350, onTexto, onUso, signal });
+  return preguntarClaude({ clave, modelo, respaldo, sistema: sistemaCharla(nombre || 'Jarvis'), contenido: partes, maxTokens: 350, onTexto, onUso, onReintento, signal });
 }
 
 export function leerCharla(texto) {
@@ -186,26 +225,28 @@ export function leerCharla(texto) {
 const ID_YT = /(?:youtube\.com\/(?:watch\?(?:[^\s"'<>]*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/g;
 
 // Busca la canción en YouTube con la búsqueda web de Claude. Devuelve [{id, titulo}]
-export async function buscarEnYoutube({ clave, modelo, consulta, onUso }) {
-  let r;
-  try {
-    r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': clave, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({
-        model: modelo, max_tokens: 400,
-        system: 'Encuentras en YouTube el video que reproduce la música que pide el usuario. La petición viene de voz y puede tener errores fonéticos (por ejemplo "Ken" puede ser "Queen"). Prefiere el video oficial, el audio oficial o el canal "- Topic" del artista. Responde solo con hasta 5 líneas con el formato: URL | título.',
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2, allowed_domains: ['youtube.com'] }],
-        messages: [{ role: 'user', content: 'Música pedida: ' + consulta }],
-      }),
-    });
-  } catch (e) { throw new Error('Sin conexión con Claude.'); }
-  let j = null;
-  try { j = await r.json(); } catch (e) { /* sin cuerpo */ }
-  if (!r.ok) {
+export async function buscarEnYoutube({ clave, modelo, respaldo, consulta, onUso }) {
+  let r, j = null;
+  for (const mod of [modelo, respaldo].filter(Boolean)) {
+    try {
+      r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': clave, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({
+          model: mod, max_tokens: 400,
+          system: 'Encuentras en YouTube el video que reproduce la música que pide el usuario (una canción, un artista o un género). La petición viene de voz y puede tener errores fonéticos (por ejemplo "Ken" puede ser "Queen"). Si piden un artista, elige sus canciones más conocidas. Prefiere el video oficial, el audio oficial o el canal "- Topic" del artista. Responde solo con hasta 5 líneas con el formato: URL | título.',
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2, allowed_domains: ['youtube.com'] }],
+          messages: [{ role: 'user', content: 'Música pedida: ' + consulta }],
+        }),
+      });
+    } catch (e) { throw new ErrorIA('Sin conexión con Claude: revisa el internet del visor.', 'red'); }
+    j = null;
+    try { j = await r.json(); } catch (e) { /* sin cuerpo */ }
+    if (r.ok) break;
     const m = j?.error?.message || '';
-    if (/web search/i.test(m)) throw new Error('La búsqueda web está apagada en tu Console (Settings → Capabilities).');
-    throw new Error(errorLegible(r.status, j));
+    if (/web.?search/i.test(m)) throw new ErrorIA('La búsqueda web está apagada: actívala en la configuración de tu organización en la Console.', 'permiso', r.status);
+    const err = errorDe(r.status, j);
+    if (!(err.tipo === 'modelo' || err.tipo === 'saturado' || err.tipo === 'servidor') || mod === respaldo || !respaldo) throw err;
   }
   if (j?.usage) onUso?.({ entrada: j.usage.input_tokens || 0, salida: j.usage.output_tokens || 0 });
   const vistos = new Set(), lista = [];
@@ -230,7 +271,7 @@ export async function buscarEnYoutube({ clave, modelo, consulta, onUso }) {
 }
 
 export async function probarClave(clave, modelo) {
-  return preguntarClaude({ clave, modelo, sistema: 'Responde solo: OK', contenido: [{ type: 'text', text: 'Prueba de conexión.' }], maxTokens: 5 });
+  return unaPeticion({ clave, modelo, sistema: 'Responde solo: OK', contenido: [{ type: 'text', text: 'Prueba de conexión.' }], maxTokens: 5 });
 }
 
 // ---------- lectura de la respuesta (funciona con texto a medias mientras llega) ----------
