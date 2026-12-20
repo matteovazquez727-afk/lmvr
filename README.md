@@ -53,6 +53,10 @@ Di «Jarvis» y luego la orden (o todo junto: «Jarvis, pon música de…»).
 - «Silencio», «apágate»
 - Cualquier otra cosa se la pregunta a Claude (si dices «esto» o «aquí», le manda lo que estás viendo).
 
+## Cómo se ven los hologramas
+
+Son luz sobre vidrio ahumado: el texto y las líneas brillan, y el fondo oscurece lo que hay detrás para que se lea sobre cualquier cosa. Cada panel aparece «imprimiéndose» con una línea de barrido, y en el visor un marco fino flota unos milímetros detrás (se ve la profundidad). El texto usa Saira y su tamaño se calcula por lo que mide a la vista, así que se ve igual de grande en todos los paneles. En la PC (Probar en pantalla) el tamaño crece con la ventana.
+
 ## Si algo falla
 
 **Primero toca DIAGNÓSTICO** en la tarjeta de la clave (portada). Prueba uno por uno: la clave, el saldo, los dos modelos, la foto, la búsqueda web, YouTube y la radio, y en cada paso que falla dice qué pasó y qué hacer, con el mensaje original de Claude. Cuesta 1 o 2 centavos (por la búsqueda web) y suena música unos segundos. **COPIAR RESULTADO** copia todo el texto.

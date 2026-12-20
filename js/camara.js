@@ -1,6 +1,6 @@
 // NEXO · cámara del visor (passthrough del Quest 3 por getUserMedia), fotos y detector local de objetos
 import * as THREE from 'three';
-import { estado, ESPANOL } from './util.js?v=7';
+import { estado, ESPANOL } from './util.js?v=8';
 
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _v = new THREE.Vector3(), _q = new THREE.Quaternion();
 
@@ -141,7 +141,7 @@ export const camara = {
   iniciarDetector(alListo) {
     if (this.worker) return;
     try {
-      this.worker = new Worker(new URL('../workers/detector.js?v=7', import.meta.url));
+      this.worker = new Worker(new URL('../workers/detector.js?v=8', import.meta.url));
     } catch (e) { this.detError = 'No se pudo iniciar el detector.'; return; }
     this.worker.onmessage = (e) => {
       const m = e.data;

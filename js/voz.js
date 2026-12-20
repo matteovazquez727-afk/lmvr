@@ -1,6 +1,6 @@
 // NEXO · voz: escucha «Jarvis» (sin tokens), transcribe con Whisper local y habla con Piper local.
-import { audio } from './audio.js?v=7';
-import { estado, guardar, normal, ahora } from './util.js?v=7';
+import { audio } from './audio.js?v=8';
+import { estado, guardar, normal, ahora } from './util.js?v=8';
 
 // velocidad de cada voz (Davefx igual que en los videos: 1.0)
 const VELOCIDAD = { 'es_ES-davefx-medium': 1.0, 'es_MX-ald-medium': 1.04 };
@@ -256,7 +256,7 @@ export const voz = {
   oido: null, idOido: 0, esperas: new Map(),
   iniciarOido() {
     if (this.oido) return;
-    this.oido = new Worker(new URL('../workers/oido.js?v=7', import.meta.url), { type: 'module' });
+    this.oido = new Worker(new URL('../workers/oido.js?v=8', import.meta.url), { type: 'module' });
     this.oido.onmessage = (e) => {
       const m = e.data;
       if (m.tipo === 'progreso') this.alProgreso?.('oido', m.f);
@@ -333,7 +333,7 @@ export const voz = {
   habla: null, idHabla: 0, esperasHabla: new Map(), cargandoVoz: null,
   iniciarHabla() {
     if (this.habla) return this.cargandoVoz;
-    this.habla = new Worker(new URL('../workers/habla.js?v=7', import.meta.url), { type: 'module' });
+    this.habla = new Worker(new URL('../workers/habla.js?v=8', import.meta.url), { type: 'module' });
     this.cargandoVoz = new Promise((res) => {
       this.habla.onmessage = (e) => {
         const m = e.data;

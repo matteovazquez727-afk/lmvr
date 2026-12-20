@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#020a16">
 <title>NEXO · Jarvis en realidad mixta</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Rajdhani:wght@500;600;700&family=Saira:wght@200;300;400;500&family=Saira+Semi+Condensed:wght@400;500;600&display=swap">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.10.0/build/index.module.js"}}</script>
 <style>
   :root { --fondo: #020a16; --panel: rgba(6, 22, 46, 0.82); --azul: #3aa6ff; --cian: #7ae6ff; --tinta: #eaf6ff; --tenue: #9fc4e8; --verde: #5cf2b6; --rojo: #ff6b7e; --ambar: #ffbb52; color-scheme: dark; }
@@ -17,21 +17,27 @@
   html, body { margin: 0; background: var(--fondo); color: var(--tinta); font: 500 17px/1.5 Rajdhani, "Segoe UI", Roboto, sans-serif; }
   body { overflow-x: clip; }
   #lienzo { position: fixed; inset: 0; z-index: 1; display: none !important; touch-action: none; }
-  body.en-2d #lienzo { display: block !important; z-index: 3; }
+  body.en-2d #lienzo { display: block !important; z-index: 4; }
   body.en-xr #lienzo { display: block !important; }
   #camara { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; z-index: 0; }
   body.en-2d #camara { width: 100vw; height: 100vh; object-fit: cover; opacity: 1; z-index: 2; }
-  #capa2d { position: fixed; inset: 0; z-index: 4; pointer-events: none; display: none; }
+  #capa2d { position: fixed; inset: 0; z-index: 3; pointer-events: none; display: none; } /* debajo de los hologramas */
   body.en-2d #capa2d { display: block; }
   body.en-2d #portada, body.en-xr #portada { display: none; }
   /* YouTube no arranca videos con anuncios (casi toda la música oficial) en un reproductor transparente o diminuto:
      el reproductor va opaco y de tamaño normal, pero fuera de la pantalla (en el visor no se ve de todos modos) */
   #ytCaja { position: fixed; left: -4000px; top: 0; width: 356px; height: 200px; z-index: 0; pointer-events: none; }
-  body.en-2d #ytCaja { left: 8px; top: auto; bottom: 60px; z-index: 5; pointer-events: auto; }
+  body.en-2d.yt-activo #ytCaja { left: 14px; top: auto; bottom: 68px; width: 214px; height: 120px; overflow: hidden; border-radius: 10px; z-index: 5; pointer-events: auto; box-shadow: 0 0 0 1px rgba(157,233,255,0.45), 0 0 18px rgba(59,143,255,0.25); }
   #ytCaja iframe { width: 356px; height: 200px; border: 0; }
-  body.en-2d #ytCaja iframe { transform: scale(0.5); }
-  #barra2d { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: none; gap: 8px; padding: 8px; justify-content: center; background: linear-gradient(transparent, rgba(2,10,22,0.85)); }
+  body.en-2d.yt-activo #ytCaja iframe { transform: scale(0.6); transform-origin: 0 0; }
+  /* barra del modo pantalla: pastillas finas de luz, como los botones de los hologramas */
+  #barra2d { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: none; gap: 10px; padding: 14px 10px 16px; justify-content: center; background: linear-gradient(transparent, rgba(1,8,20,0.7)); }
   body.en-2d #barra2d { display: flex; }
+  #barra2d button { font: 500 15px/1 "Saira Semi Condensed", Saira, sans-serif; letter-spacing: 0.02em; color: #eefbff; background: rgba(4,17,36,0.55); box-shadow: none;
+    border: 1px solid rgba(157,233,255,0.5); border-radius: 999px; padding: 9px 22px; min-height: 38px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: background 0.15s, border-color 0.15s; }
+  #barra2d button:hover, #barra2d button:focus-visible { background: rgba(90,180,255,0.18); border-color: #9de9ff; outline: none; }
+  #barra2d #btnSalir2d { border-color: rgba(255,92,110,0.6); color: #ffd6db; }
+  #barra2d #btnSalir2d:hover, #barra2d #btnSalir2d:focus-visible { background: rgba(255,92,110,0.16); border-color: #ff5c6e; }
 
   /* portada */
   #portada { min-height: 100vh; background:
@@ -101,10 +107,10 @@
 <canvas id="capa2d"></canvas>
 <div id="ytCaja"><div id="yt"></div></div>
 <div id="barra2d">
-  <button id="btn2dHablar" class="sec">HABLAR</button>
-  <button id="btn2dArchivo" class="sec">ARCHIVO</button>
+  <button id="btn2dHablar" class="sec">Hablar</button>
+  <button id="btn2dArchivo" class="sec">Archivo</button>
   <button id="btn2dHud" class="sec">HUD</button>
-  <button id="btnSalir2d">SALIR</button>
+  <button id="btnSalir2d">Salir</button>
 </div>
 
 <main id="portada">
@@ -209,6 +215,6 @@
   </div>
 </main>
 <div id="subPortada" hidden></div>
-<script type="module" src="js/app.js?v=7"></script>
+<script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

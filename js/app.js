@@ -1,15 +1,15 @@
 // NEXO · programa principal: realidad mixta con Jarvis (solo manos)
 import * as THREE from 'three';
-import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=7';
-import { audio } from './audio.js?v=7';
-import { voz } from './voz.js?v=7';
-import { camara } from './camara.js?v=7';
-import { Cuarto } from './cuarto.js?v=7';
-import { Mano } from './manos.js?v=7';
-import { musica } from './musica.js?v=7';
-import * as IA from './ia.js?v=7';
-import * as H from './hud.js?v=7';
-import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=7';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=8';
+import { audio } from './audio.js?v=8';
+import { voz } from './voz.js?v=8';
+import { camara } from './camara.js?v=8';
+import { Cuarto } from './cuarto.js?v=8';
+import { Mano } from './manos.js?v=8';
+import { musica } from './musica.js?v=8';
+import * as IA from './ia.js?v=8';
+import * as H from './hud.js?v=8';
+import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=8';
 
 const PARAM = new URLSearchParams(location.search);
 const DEMO = PARAM.has('demo');
@@ -183,12 +183,12 @@ audio.alHablar = (t) => subtitulo(estado.nombre, t);
 function datosSistemas() {
   const manosAct = manos.filter((m) => m.activa).length;
   const s = [
-    { id: 'optica', nombre: 'ÓPTICA', ok: camara.ok ? (camara.viva ? 1 : 0.35) : 0, texto: camara.ok ? (camara.viva ? camara.ancho + '×' + camara.alto : 'SIN SEÑAL') : 'SIN CÁMARA' },
-    { id: 'detector', nombre: 'DETECTOR', ok: camara.detListo ? 1 : camara.detError ? 0 : 0.5, texto: camara.detListo ? 'LOCAL · ' + camara.det.length + ' OBJ' : camara.detError ? 'FALLA' : 'CARGANDO' },
-    { id: 'manos', nombre: 'MANOS', ok: app.modo === 'xr' ? manosAct / 2 : 1, texto: app.modo === 'xr' ? (manosAct === 2 ? 'DOS' : manosAct === 1 ? 'UNA' : 'SIN MANOS') : 'PANTALLA' },
-    { id: 'mapa', nombre: 'MAPA', ok: cuarto.hayDatos ? 1 : app.modo === 'xr' ? 0.45 : 1, texto: cuarto.hayDatos ? cuarto.cuenta + ' OBJETOS' : app.modo === 'xr' ? 'SIN SPACE SETUP' : '—' },
-    { id: 'oido', nombre: 'OÍDO', ok: voz.micOk ? (voz.oidoListo ? 1 : 0.6) : 0, texto: voz.micOk ? (app.oyendo ? 'OYENDO' : voz.oidoListo ? '«' + estado.nombre.toUpperCase() + '»' : 'CARGANDO') : 'SIN MICRÓFONO' },
-    { id: 'ia', nombre: 'NÚCLEO IA', ok: estado.clave ? (app.errorIA ? 0.4 : 1) : 0, texto: estado.clave ? (app.errorIA ? ({ credito: 'SIN SALDO', clave: 'CLAVE MALA', limite: 'LÍMITE', saturado: 'SATURADO', red: 'SIN RED', modelo: 'SIN MODELO' }[app.ultimoError?.tipo] || 'ERROR') : estado.modelo === 'listo' ? 'SONNET' : 'HAIKU') : 'SIN CLAVE' },
+    { id: 'optica', nombre: 'Óptica', ok: camara.ok ? (camara.viva ? 1 : 0.35) : 0, texto: camara.ok ? (camara.viva ? camara.ancho + '×' + camara.alto : 'Sin señal') : 'Sin cámara' },
+    { id: 'detector', nombre: 'Detector', ok: camara.detListo ? 1 : camara.detError ? 0 : 0.5, texto: camara.detListo ? camara.det.length + (camara.det.length === 1 ? ' objeto' : ' objetos') : camara.detError ? 'Falla' : 'Cargando' },
+    { id: 'manos', nombre: 'Manos', ok: app.modo === 'xr' ? manosAct / 2 : 1, texto: app.modo === 'xr' ? (manosAct === 2 ? 'Las dos' : manosAct === 1 ? 'Una' : 'Sin manos') : 'Pantalla' },
+    { id: 'mapa', nombre: 'Mapa', ok: cuarto.hayDatos ? 1 : app.modo === 'xr' ? 0.45 : 1, texto: cuarto.hayDatos ? cuarto.cuenta + ' objetos' : app.modo === 'xr' ? 'Sin Space Setup' : '—' },
+    { id: 'oido', nombre: 'Oído', ok: voz.micOk ? (voz.oidoListo ? 1 : 0.6) : 0, texto: voz.micOk ? (app.oyendo ? 'Oyendo' : voz.oidoListo ? '«' + estado.nombre + '»' : 'Cargando') : 'Sin micrófono' },
+    { id: 'ia', nombre: 'Núcleo IA', ok: estado.clave ? (app.errorIA ? 0.4 : 1) : 0, texto: estado.clave ? (app.errorIA ? ({ credito: 'Sin saldo', clave: 'Clave mala', limite: 'Límite', saturado: 'Saturado', red: 'Sin red', modelo: 'Sin modelo' }[app.ultimoError?.tipo] || 'Error') : estado.modelo === 'listo' ? 'Sonnet' : 'Haiku') : 'Sin clave' },
   ];
   return s;
 }
@@ -206,20 +206,20 @@ function datosEnergia() {
   const d = new Date();
   const ses = app.t - app.tInicio;
   return {
-    nivel: b.real ? b.nivel : sim, cargando: b.real && b.cargando, fuente: b.real ? 'VISOR' : 'SIMULADA',
+    nivel: b.real ? b.nivel : sim, cargando: b.real && b.cargando, fuente: b.real ? 'Visor' : 'Simulada',
     hora: dosDig(d.getHours()) + ':' + dosDig(d.getMinutes()),
     sesion: dosDig(ses / 3600) + ':' + dosDig((ses / 60) % 60) + ':' + dosDig(ses % 60),
     fps: Math.round(app.fps),
-    ia: app.uso.consultas + ' CONSULTAS · ' + (app.uso.tokens / 1000).toFixed(1) + 'K TOK',
+    consultas: app.uso.consultas, tokens: (app.uso.tokens / 1000).toFixed(1) + ' mil',
     musica: musica.modo === 'sonando' ? musica.titulo : '',
   };
 }
 function datosMusica() {
-  const est = { buscando: 'BUSCANDO…', sonando: musica.fuente === 'radio' ? 'RADIO EN VIVO' : 'REPRODUCIENDO', pausa: 'EN PAUSA', bloqueado: 'PELLIZQUE PARA ESCUCHAR', error: 'NO SONÓ', parado: '' }[musica.modo] || '';
-  return { estado: est + (musica.modo === 'sonando' || musica.modo === 'pausa' ? ' · VOL ' + estado.volMusica : ''), titulo: musica.titulo, modo: musica.modo };
+  const est = { buscando: 'Buscando…', sonando: musica.fuente === 'radio' ? 'Radio en vivo' : 'Reproduciendo', pausa: 'En pausa', bloqueado: 'Pellizque para escuchar', error: 'No sonó', parado: '' }[musica.modo] || '';
+  return { estado: est + (musica.modo === 'sonando' || musica.modo === 'pausa' ? ', volumen ' + estado.volMusica : ''), titulo: musica.titulo, modo: musica.modo };
 }
 function datosDock() {
-  const est = app.procesando ? 'PROCESANDO' : app.oyendo ? 'OYENDO' : voz.ventanaHasta > performance.now() / 1000 ? 'LE ESCUCHO' : voz.micOk ? 'DIGA «' + estado.nombre.toUpperCase() + '»' : 'SIN MICRÓFONO';
+  const est = app.procesando ? 'Procesando' : app.oyendo ? 'Oyendo' : voz.ventanaHasta > performance.now() / 1000 ? 'Le escucho' : voz.micOk ? 'Diga «' + estado.nombre + '»' : 'Sin micrófono';
   return { nombre: estado.nombre, estado: est, colorEstado: app.oyendo || app.procesando ? H.COL.verde : H.COL.tenue, hud: estado.hud, musica: musica.modo === 'sonando' };
 }
 
@@ -262,10 +262,10 @@ class Ficha {
   #destino() {
     const d = new THREE.Vector3();
     if (app.modo === '2d') {
-      const { hw, hh } = vista2d();
-      const s = clamp((hw * 2 * 0.62) / 0.54, 0.35, 1);
-      this.tarjeta.grupo.userData.esc2d = s;
-      return d.set(hw - 0.27 * s - 0.012, -hh + 0.175 * s + 0.06, -0.9).add(cam.position);
+      const { hw, hh } = vista2d(), T = this.tarjeta;
+      const s = escala2d(T, 1.3);
+      T.grupo.userData.esc2d = s;
+      return d.set(hw - (T.ancho * s) / 2 - 0.02, -hh + (T.alto * s) / 2 + hh * 0.17, -0.9).applyQuaternion(cam.quaternion).add(cam.position);
     }
     const haciaCabeza = _v1.copy(posCabeza).sub(this.ancla);
     const dist = haciaCabeza.length(); haciaCabeza.normalize();
@@ -313,7 +313,8 @@ class Ficha {
     this.punto.position.copy(this.ancla);
     if (ver) {
       let mejor = null, dmin = Infinity;
-      for (const [x, y] of [[-0.27, -0.175], [0.27, -0.175], [-0.27, 0.175], [0.27, 0.175], [0, -0.175]]) {
+      const ax = this.tarjeta.ancho / 2, ay = this.tarjeta.alto / 2;
+      for (const [x, y] of [[-ax, -ay], [ax, -ay], [-ax, ay], [ax, ay], [0, -ay]]) {
         const p = g.localToWorld(_v2.set(x, y, 0)); const dd = p.distanceTo(this.ancla);
         if (dd < dmin) { dmin = dd; mejor = p.clone(); }
       }
@@ -322,7 +323,7 @@ class Ficha {
     // etiqueta minimizada
     if (this.minimizada) {
       const e = this.etq;
-      e.poner(this.datos.nombre || this.etiquetaLocal || 'Objeto', this.estado === 'listo' ? 'TOQUE PARA ABRIR' : this.estado === 'error' ? 'ERROR' : 'ANALIZANDO…');
+      e.poner(this.datos.nombre || this.etiquetaLocal || 'Objeto', this.estado === 'listo' ? 'Toque para abrir' : this.estado === 'error' ? 'Error' : 'Analizando…');
       e.grupo.position.copy(this.ancla).addScaledVector(ARRIBA, 0.06);
       e.grupo.lookAt(posCabeza);
       e.grupo.scale.setScalar(clamp(this.ancla.distanceTo(posCabeza) * 0.8, 0.45, 2));
@@ -504,8 +505,8 @@ function quitarModelo() {
   modelo = null;
 }
 function escalaTexto(e) {
-  if (Math.abs(e - 1) < 0.03) return 'TAMAÑO REAL';
-  return e < 1 ? 'ESCALA 1:' + (1 / e).toFixed(e > 0.2 ? 1 : 0) : 'ESCALA ' + e.toFixed(1) + ':1';
+  if (Math.abs(e - 1) < 0.03) return 'Tamaño real';
+  return e < 1 ? 'Escala 1:' + (1 / e).toFixed(e > 0.2 ? 1 : 0) : 'Escala ' + e.toFixed(1) + ':1';
 }
 function datosModelo() {
   const m = modelo; if (!m) return { titulo: '', sub: '' };
@@ -578,7 +579,7 @@ function actualizarModelo(dt) {
   // controles debajo del modelo, mirando al usuario
   const c = m.controles.grupo;
   c.position.copy(g.position).addScaledVector(ARRIBA, -(m.r * m.esc + 0.075));
-  if (app.modo === '2d') { c.quaternion.copy(cam.quaternion); c.scale.setScalar(clamp(vista2d().hw * 2 * 0.5 / 0.4, 0.3, 1)); }
+  if (app.modo === '2d') { c.quaternion.copy(cam.quaternion); c.scale.setScalar(escala2d(m.controles, 1.3, c.position.distanceTo(cam.position))); }
   else { c.lookAt(posCabeza); c.scale.setScalar(clamp(c.position.distanceTo(posCabeza) * 1.3, 0.55, 1.6)); }
   const txt = JSON.stringify(datosModelo());
   if (txt !== m.ultimoTexto && m.t - m.tDibujo > 0.2) { m.ultimoTexto = txt; m.tDibujo = m.t; m.controles.redibujar(); }
@@ -768,7 +769,7 @@ function actualizarEncuadre() {
   recEnc.mat.color.set(chico ? 0xffbb52 : 0x7ae6ff);
   recEnc.poner(c, 1);
   const arriba = c[0].clone().lerp(c[1], 0.5);
-  etqEnc.poner('Encuadre', chico ? 'SEPARE MÁS LAS MANOS' : 'SUELTE PARA ANALIZAR');
+  etqEnc.poner('Encuadre', chico ? 'Separe más las manos' : 'Suelte para analizar');
   etqEnc.grupo.position.copy(arriba).addScaledVector(_e1.set(0, 1, 0).applyQuaternion(quatCabeza), 0.03);
   etqEnc.grupo.quaternion.copy(quatCabeza);
   etqEnc.grupo.scale.setScalar(clamp(r.d * 0.9, 0.3, 0.8));
@@ -832,7 +833,7 @@ scene.add(pSeg.grupo); pSeg.visible = false;
 
 function iniciarSeguimiento(caja, D, f) {
   if (!seg.worker) {
-    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=7', import.meta.url)); } catch (e) { return; }
+    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=8', import.meta.url)); } catch (e) { return; }
     seg.worker.onmessage = alSeguidor;
     seg.worker.onerror = () => { seg.ocupado = false; };
   }
@@ -944,9 +945,9 @@ function tickSeguimiento(dt) {
     pSeg.grupo.lookAt(posCabeza); pSeg.grupo.scale.setScalar(escP);
   } else {
     recSeg.grupo.visible = false;
-    const { hw, hh } = vista2d(), s = clamp(hw / 0.8, 0.32, 0.75);
-    pSeg.grupo.position.set(0, hh - 0.05 * s - 0.02, -0.9).applyQuaternion(cam.quaternion).add(cam.position);
-    pSeg.grupo.quaternion.copy(cam.quaternion); pSeg.grupo.scale.setScalar(s * 1.2);
+    const { hh } = vista2d(), s = escala2d(pSeg, 1.3);
+    pSeg.grupo.position.set(0, hh - (pSeg.alto * s) / 2 - hh * 0.035, -0.9).applyQuaternion(cam.quaternion).add(cam.position);
+    pSeg.grupo.quaternion.copy(cam.quaternion); pSeg.grupo.scale.setScalar(s);
   }
 }
 
@@ -1010,7 +1011,7 @@ function interaccionManos(dt) {
       if (o.uv && !fueraDeVista(o.uv)) camara.ponerFoco(o.det ? o.det.x + o.det.w / 2 : o.uv.u, o.det ? o.det.y + o.det.h / 2 : o.uv.v);
       const titulo = o.det ? o.det.es : o.item?.etiqueta || (h.tQuieto > 0.5 && o.uv && !fueraDeVista(o.uv) ? '¿Qué es esto?' : '');
       if (titulo && !app.calibrando) {
-        const sub = o.det ? Math.round(o.det.score * 100) + '% · ' + o.dist.toFixed(1) + ' m · PELLIZQUE = ANALIZAR' : o.item ? (cuarto.medidas(o.item) || o.dist.toFixed(1) + ' m') + ' · PELLIZQUE' : 'PELLIZQUE PARA ANALIZAR';
+        const sub = o.det ? Math.round(o.det.score * 100) + '% · ' + o.dist.toFixed(1) + ' m · Pellizque para analizar' : o.item ? (cuarto.medidas(o.item) || o.dist.toFixed(1) + ' m') + ' · Pellizque para analizar' : 'Pellizque para analizar';
         etq.poner(titulo, sub);
         etq.visible = true;
         const esc = clamp(o.dist * 0.85, 0.5, 2.2);
@@ -1067,7 +1068,7 @@ function procesarAgarre(h, dt) {
     (!pr || (pr.u > 0.12 && pr.u < 0.88 && pr.v > 0.08 && pr.v < 0.92));
   h.tTomar = mostrando ? (h.tTomar || 0) + dt : 0;
   if (h.tTomar > 0.3) {
-    etq.poner(det ? det.es : 'Objeto en la mano', h.agarreDisparado ? 'ANALIZADO' : estado.autoTomar ? 'SOSTENGA PARA ANALIZAR' : 'DIGA «' + estado.nombre.toUpperCase() + ', ¿QUÉ ES ESTO?»');
+    etq.poner(det ? det.es : 'Objeto en la mano', h.agarreDisparado ? 'Analizado' : estado.autoTomar ? 'Sosténgalo para analizar' : 'Diga «' + estado.nombre + ', ¿qué es esto?»');
     etq.visible = true;
     etq.grupo.position.copy(h.palma).addScaledVector(ARRIBA, 0.12).addScaledVector(_v1.copy(posCabeza).sub(h.palma).normalize(), 0.05);
     etq.grupo.lookAt(posCabeza); etq.grupo.scale.setScalar(0.6);
@@ -1110,7 +1111,7 @@ function abrirArchivo() {
   pArchivo.visible = true; pArchivo.pagina = 0;
   const p = enFrente(0.95, 0, 0.0);
   pArchivo.grupo.position.copy(p);
-  if (app.modo === '2d') { pArchivo.grupo.quaternion.copy(cam.quaternion); pArchivo.grupo.scale.setScalar(clamp(vista2d().hw * 2 * 0.95 / 0.8, 0.3, 1)); } else pArchivo.grupo.lookAt(posCabeza);
+  if (app.modo === '2d') { pArchivo.grupo.quaternion.copy(cam.quaternion); pArchivo.grupo.scale.setScalar(Math.min(escala2d(pArchivo, 1.25, 0.95), (vista2d().hw * 2 * 0.92 * 0.95 / 0.9) / pArchivo.ancho)); } else pArchivo.grupo.lookAt(posCabeza);
   pArchivo.redibujar();
   frase('archivo');
 }
@@ -1191,6 +1192,12 @@ function vista2d() {
   const hh = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * 0.9;
   return { hh, hw: hh * cam.aspect };
 }
+// En pantalla, el texto de los hologramas guarda la misma proporción con la ventana: «base» píxeles por dmm
+// en una ventana de 720 px de alto (y crece con la ventana). dist = a qué distancia de la cámara está el panel.
+function escala2d(p, base = 1.2, dist = 0.9) {
+  const hh = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * dist;
+  return (base * 2000 * hh) / (720 * p.vista);
+}
 let rigYaw = 0, tHud = 0, tMusica = 0;
 function actualizarRig(dt) {
   if (app.modo === 'xr') {
@@ -1200,25 +1207,27 @@ function actualizarRig(dt) {
     const vel = Math.abs(d) > 0.5 ? 3.5 : Math.abs(d) > 0.22 ? 1.4 : 0.3;
     rigYaw += d * (1 - Math.exp(-dt * vel));
     rig.rotation.set(0, rigYaw, 0);
-    const A = 0.64, R = 0.88;
-    pSalud.grupo.position.set(-Math.sin(A) * R, -0.08, -Math.cos(A) * R); pSalud.grupo.rotation.set(0, A, 0); pSalud.grupo.scale.setScalar(1);
-    pEnergia.grupo.position.set(Math.sin(A) * R, -0.08, -Math.cos(A) * R); pEnergia.grupo.rotation.set(0, -A, 0); pEnergia.grupo.scale.setScalar(1);
-    pMusica.grupo.position.set(Math.sin(A) * R * 0.98, -0.33, -Math.cos(A) * R * 0.98); pMusica.grupo.rotation.set(0, -A, 0); pMusica.grupo.scale.setScalar(1);
+    const A = 0.72, R = 0.88, yLado = -0.05; // a 41°: la ficha (a la derecha del objeto) ya no los pisa
+    pSalud.grupo.position.set(-Math.sin(A) * R, yLado, -Math.cos(A) * R); pSalud.grupo.rotation.set(0, A, 0); pSalud.grupo.scale.setScalar(1);
+    pEnergia.grupo.position.set(Math.sin(A) * R, yLado, -Math.cos(A) * R); pEnergia.grupo.rotation.set(0, -A, 0); pEnergia.grupo.scale.setScalar(1);
+    const yMus = yLado - pEnergia.alto / 2 - 0.022 - pMusica.alto / 2;
+    pMusica.grupo.position.set(Math.sin(A) * R * 0.98, yMus, -Math.cos(A) * R * 0.98); pMusica.grupo.rotation.set(0, -A, 0); pMusica.grupo.scale.setScalar(1);
     pSub.grupo.position.set(0, -0.36, -0.95); pSub.grupo.rotation.set(0.32, 0, 0); pSub.grupo.scale.setScalar(1);
     pResp.grupo.position.set(0, 0.17, -0.95); pResp.grupo.rotation.set(-0.1, 0, 0); pResp.grupo.scale.setScalar(1);
     pArranque.grupo.position.set(0, 0.02, -1.15); pArranque.grupo.rotation.set(0, 0, 0); pArranque.grupo.scale.setScalar(1);
   } else {
     rig.position.copy(cam.position); rig.quaternion.copy(cam.quaternion);
-    const { hw, hh } = vista2d();
-    const s = clamp(hw / 0.8, 0.32, 0.75);
-    pSalud.grupo.position.set(-hw + 0.125 * s + 0.01, hh - 0.18 * s - 0.01, -0.9); pSalud.grupo.rotation.set(0, 0, 0); pSalud.grupo.scale.setScalar(s);
-    pEnergia.grupo.position.set(hw - 0.125 * s - 0.01, hh - 0.18 * s - 0.01, -0.9); pEnergia.grupo.rotation.set(0, 0, 0); pEnergia.grupo.scale.setScalar(s);
-    pMusica.grupo.position.set(hw - 0.15 * s - 0.01, hh - 0.36 * s - 0.06 * s - 0.02, -0.9); pMusica.grupo.rotation.set(0, 0, 0); pMusica.grupo.scale.setScalar(s);
-    const ss = clamp((hw * 2 * 0.9) / 0.66, 0.3, 1);
-    pSub.grupo.position.set(0, -hh * 0.8 + 0.045 * ss + 0.012, -0.9); pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss); // arriba de la barra de botones
-    const sr = clamp((hw * 2 * 0.7) / 0.52, 0.3, 1);
-    pResp.grupo.position.set(0, hh * 0.25, -0.9); pResp.grupo.rotation.set(0, 0, 0); pResp.grupo.scale.setScalar(sr);
-    const sa = clamp((hw * 2 * 0.8) / 0.66, 0.3, 1);
+    const { hw, hh } = vista2d(), m = hh * 0.035;
+    const sl = escala2d(pSalud, 1.15), sm = escala2d(pMusica, 1.2);
+    const anchoL = pSalud.ancho * sl, altoL = pSalud.alto * sl;
+    pSalud.grupo.position.set(-hw + anchoL / 2 + m, hh - altoL / 2 - m, -0.9); pSalud.grupo.rotation.set(0, 0, 0); pSalud.grupo.scale.setScalar(sl);
+    pEnergia.grupo.position.set(hw - anchoL / 2 - m, hh - altoL / 2 - m, -0.9); pEnergia.grupo.rotation.set(0, 0, 0); pEnergia.grupo.scale.setScalar(sl);
+    pMusica.grupo.position.set(hw - (pMusica.ancho * sm) / 2 - m, hh - altoL - m * 1.6 - (pMusica.alto * sm) / 2, -0.9); pMusica.grupo.rotation.set(0, 0, 0); pMusica.grupo.scale.setScalar(sm);
+    const ss = escala2d(pSub, 1.4);
+    pSub.grupo.position.set(0, -hh * 0.78 + (pSub.alto * ss) / 2, -0.9); pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss); // arriba de la barra de botones
+    const sr = escala2d(pResp, 1.35);
+    pResp.grupo.position.set(0, hh * 0.22, -0.9); pResp.grupo.rotation.set(0, 0, 0); pResp.grupo.scale.setScalar(sr);
+    const sa = escala2d(pArranque, 1.3);
     pArranque.grupo.position.set(0, 0, -0.9); pArranque.grupo.rotation.set(0, 0, 0); pArranque.grupo.scale.setScalar(sa);
   }
   const hudVis = estado.hud && !app.arrancando && app.modo !== 'portada';
@@ -1386,7 +1395,11 @@ musica.buscarYoutube = async (q) => {
   app.uso.consultas++;
   return IA.buscarEnYoutube({ clave: estado.clave, modelo: IA.MODELOS_IA.rapido.id, respaldo: IA.MODELOS_IA.listo.id, consulta: q, onUso: alUso });
 };
-musica.alCambio = () => { pMusica.redibujar(); actualizarPortada(); };
+musica.alCambio = () => {
+  pMusica.redibujar(); actualizarPortada();
+  // en pantalla, el video de YouTube solo se ve cuando suena
+  document.body.classList.toggle('yt-activo', musica.fuente === 'youtube' && ['sonando', 'pausa', 'bloqueado'].includes(musica.modo));
+};
 
 async function charlarConClaude(texto) {
   if (!estado.clave) { frase('sinclave'); return; }
@@ -1435,16 +1448,16 @@ function ejecutarAccion(a, arg) {
 async function esperarHasta(fn, seg) { const t0 = performance.now(); while (!fn() && performance.now() - t0 < seg * 1000) await esperar(100); return fn(); }
 async function arranque() {
   app.arrancando = true;
-  pArranque.titulo = 'INICIANDO SISTEMAS'; pArranque.lineas = []; pArranque.progreso = 0; pArranque.visible = true;
+  pArranque.titulo = 'Iniciando sistemas'; pArranque.lineas = []; pArranque.progreso = 0; pArranque.visible = true;
   audio.sonido('arranque');
   await frase('b1');
   const pasos = [
     { texto: 'Sensores ópticos', ok: () => camara.ok, si: 'b2', no: 'b2x', espera: 0.5 },
-    { texto: 'Mapa de la habitación', ok: () => cuarto.hayDatos, si: 'b3', no: 'b3x', aviso: 'SIN SPACE SETUP', espera: app.modo === 'xr' ? 2.5 : 0, efecto: () => cuarto.barrer(posCabeza) },
-    { texto: 'Reconocimiento de objetos', ok: () => camara.detListo, si: 'b4', espera: 6, aviso: 'CARGANDO' },
-    { texto: 'Seguimiento de manos', ok: () => app.modo !== 'xr' || manos.some((m) => m.activa), espera: 1.5, aviso: 'MUESTRE SUS MANOS' },
+    { texto: 'Mapa de la habitación', ok: () => cuarto.hayDatos, si: 'b3', no: 'b3x', aviso: 'Sin Space Setup', espera: app.modo === 'xr' ? 2.5 : 0, efecto: () => cuarto.barrer(posCabeza) },
+    { texto: 'Reconocimiento de objetos', ok: () => camara.detListo, si: 'b4', espera: 6, aviso: 'Cargando' },
+    { texto: 'Seguimiento de manos', ok: () => app.modo !== 'xr' || manos.some((m) => m.activa), espera: 1.5, aviso: 'Muestre sus manos' },
     { texto: 'Sistema de voz', ok: () => voz.micOk, si: 'b5', no: 'b5x', espera: 0.3 },
-    { texto: 'Núcleo de inteligencia', ok: () => !!estado.clave, no: 'b7', aviso: 'SIN CLAVE', espera: 0.2 },
+    { texto: 'Núcleo de inteligencia', ok: () => !!estado.clave, no: 'b7', aviso: 'Sin clave', espera: 0.2 },
   ];
   if (app.modo !== 'xr') pasos.splice(1, 1);
   for (let i = 0; i < pasos.length; i++) {
@@ -1459,7 +1472,7 @@ async function arranque() {
     const clip = ok ? p.si : p.no;
     if (clip) await frase(clip); else await esperar(380);
   }
-  pArranque.titulo = 'SISTEMAS EN LÍNEA';
+  pArranque.titulo = 'Sistemas en línea';
   await frase('b6');
   await esperar(500);
   pArranque.visible = false;
@@ -1492,7 +1505,7 @@ async function entrarAR() {
   try { renderer.xr.setFoveation(0.4); } catch (e) { /* nada */ }
   await renderer.xr.setSession(s);
   app.sesion = s; app.modo = 'xr';
-  document.body.classList.add('en-xr');
+  document.body.classList.add('en-xr'); H.modoPantalla(false);
   s.addEventListener('end', alSalirXR);
   await abrirSiYaHayPermiso();
   iniciarModo();
@@ -1511,7 +1524,7 @@ async function entrarPantalla() {
   audio.iniciar();
   await abrirSiYaHayPermiso();
   app.modo = '2d';
-  document.body.classList.add('en-2d');
+  document.body.classList.add('en-2d'); H.modoPantalla(true);
   ajustarTamano();
   iniciarModo();
 }
@@ -1608,9 +1621,10 @@ function interaccionPuntero() {
     else if (camara.ok) {
       const uv = uvDePantalla(puntero.x, puntero.y), d = camara.buscar(uv.u, uv.v);
       if (d) {
-        etq.poner(d.es, Math.round(d.score * 100) + '% · CLIC = ANALIZAR'); etq.visible = true;
-        etq.grupo.position.copy(rc.ray.origin).addScaledVector(rc.ray.direction, 0.85).addScaledVector(ARRIBA, 0.035);
-        etq.grupo.quaternion.copy(cam.quaternion); etq.grupo.scale.setScalar(0.45);
+        etq.poner(d.es, Math.round(d.score * 100) + '% · Clic para analizar'); etq.visible = true;
+        const se = escala2d(etq, 1.3, 0.85);
+        etq.grupo.position.copy(rc.ray.origin).addScaledVector(rc.ray.direction, 0.85).addScaledVector(_v1.set(1, 0, 0).applyQuaternion(cam.quaternion), etq.ancho * se * 0.42).addScaledVector(_v2.set(0, 1, 0).applyQuaternion(cam.quaternion), etq.alto * se * 0.55);
+        etq.grupo.quaternion.copy(cam.quaternion); etq.grupo.scale.setScalar(se);
       }
     }
   }
@@ -1619,6 +1633,17 @@ function interaccionPuntero() {
   hoverPrevio.clear(); for (const [p, id] of hov) hoverPrevio.set(p, id);
   dibujarCapa2d();
 }
+const _pp = new THREE.Vector3();
+function rectPantalla(p) { // rectángulo que ocupa un holograma en la pantalla
+  if (!p || !p.visible || !p.grupo.parent) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [sx, sy] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {
+    _pp.set(sx * p.ancho, sy * p.alto, 0); p.mesh.localToWorld(_pp); _pp.project(cam);
+    const x = ((_pp.x + 1) / 2) * window.innerWidth, y = ((1 - _pp.y) / 2) * window.innerHeight;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  return [x0, y0, x1, y1];
+}
 function dibujarCapa2d() {
   const c = $('capa2d'); if (!c) return;
   const g = c.getContext('2d');
@@ -1626,32 +1651,51 @@ function dibujarCapa2d() {
   g.clearRect(0, 0, c.width, c.height);
   if (!camara.ok || app.arrancando) return;
   const W = c.width, Hh = c.height, esc = Math.max(W / camara.ancho, Hh / camara.alto), dw = camara.ancho * esc, dh = camara.alto * esc, ox = (W - dw) / 2, oy = (Hh - dh) / 2;
+  const px = Hh / 720; // crece con la ventana, igual que los hologramas
+  const F = (peso, tam) => `${peso} ${Math.round(tam * px)}px "Saira Semi Condensed", Saira, sans-serif`;
+  const esquinas = (x, y, w, h, L) => {
+    g.beginPath();
+    for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.moveTo(cx + sx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + sy * L); }
+    g.stroke();
+  };
+  // nodo de luz, nombre y detalle sobre un velo oscuro que se desvanece
+  const rotulo = (x, yBase, titulo, detalle, col) => {
+    g.font = F(500, 13); const wt = g.measureText(titulo).width;
+    g.font = F(400, 11); const wd = detalle ? g.measureText(detalle).width : 0;
+    const h = 21 * px, w = 18 * px + wt + (detalle ? 7 * px + wd : 0) + 16 * px, y = yBase - h;
+    const gr = g.createLinearGradient(x, 0, x + w, 0);
+    gr.addColorStop(0, 'rgba(1,8,20,0.66)'); gr.addColorStop(0.75, 'rgba(1,8,20,0.48)'); gr.addColorStop(1, 'rgba(1,8,20,0)');
+    g.fillStyle = gr; g.beginPath(); g.roundRect(x, y, w, h, h / 2); g.fill();
+    g.strokeStyle = col; g.lineWidth = Math.max(1, 1.2 * px); g.beginPath(); g.arc(x + 9.5 * px, y + h / 2, 3.8 * px, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = col; g.beginPath(); g.arc(x + 9.5 * px, y + h / 2, 1.5 * px, 0, Math.PI * 2); g.fill();
+    g.font = F(500, 13); g.fillStyle = '#eefbff'; g.fillText(titulo, x + 18 * px, y + h / 2 + 4.6 * px);
+    if (detalle) { g.font = F(400, 11); g.fillStyle = 'rgba(164,214,255,0.8)'; g.fillText(detalle, x + 18 * px + wt + 7 * px, y + h / 2 + 4.2 * px); }
+  };
   const sel = puntero.sel;
   if (sel && Math.abs(sel.x1 - sel.x0) > 6 && Math.abs(sel.y1 - sel.y0) > 6) {
     const x = Math.min(sel.x0, sel.x1), y = Math.min(sel.y0, sel.y1), w = Math.abs(sel.x1 - sel.x0), h = Math.abs(sel.y1 - sel.y0);
-    g.fillStyle = 'rgba(122,230,255,0.08)'; g.fillRect(x, y, w, h);
-    g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeStyle = '#7ae6ff'; g.strokeRect(x, y, w, h); g.setLineDash([]);
-    g.font = '700 15px Rajdhani, sans-serif'; g.fillStyle = '#9feaff'; g.fillText('SUELTE PARA ANALIZAR SOLO ESTO', x + 6, y - 6);
+    g.fillStyle = 'rgba(157,233,255,0.07)'; g.fillRect(x, y, w, h);
+    g.lineWidth = Math.max(1, px); g.strokeStyle = 'rgba(157,233,255,0.5)'; g.strokeRect(x + 0.5, y + 0.5, w, h);
+    g.lineWidth = 2 * px; g.strokeStyle = '#9de9ff'; esquinas(x, y, w, h, Math.min(16 * px, w / 4, h / 4));
+    rotulo(x, y - 5 * px, 'Suelte para analizar solo esto', '', '#9de9ff');
   }
   if (seg.activo && seg.caja) {
-    const k = seg.caja, x = ox + k.x * dw, y = oy + k.y * dh, w = k.w * dw, h = k.h * dh, L = Math.min(26, w / 3, h / 3);
-    const col = seg.pausado ? 'rgba(143,179,204,0.9)' : seg.perdido ? 'rgba(255,187,82,0.95)' : 'rgba(92,242,182,0.95)';
-    g.lineWidth = 3; g.strokeStyle = col; g.strokeRect(x, y, w, h);
-    g.lineWidth = 5; g.beginPath();
-    for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.moveTo(cx + sx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + sy * L); }
-    g.stroke();
+    const k = seg.caja, x = ox + k.x * dw, y = oy + k.y * dh, w = k.w * dw, h = k.h * dh;
+    const col = seg.pausado ? '#8fb3cc' : seg.perdido ? '#ffb54a' : '#6bf0c6';
+    g.globalAlpha = 0.5; g.lineWidth = Math.max(1, px); g.strokeStyle = col; g.strokeRect(x, y, w, h); g.globalAlpha = 1;
+    g.lineWidth = 2.4 * px; esquinas(x, y, w, h, Math.min(22 * px, w / 3, h / 3));
   }
   if (!estado.etiquetas) return;
-  g.lineWidth = 2; g.font = '600 15px Rajdhani, sans-serif';
+  // lo que tapan los hologramas no se marca (si no, las etiquetas se cruzan con la ficha)
+  const tapados = [pSalud, pEnergia, pMusica, pResp, pSeg, pArchivo, modelo?.controles, ...fichas.map((f) => f.tarjeta), ...fichas.map((f) => f.etq)].map(rectPantalla).filter(Boolean);
+  const tapado = (x, y) => tapados.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   for (const d of camara.det) {
     if (d.score < 0.45) continue;
-    const x = ox + d.x * dw, y = oy + d.y * dh, w = d.w * dw, h = d.h * dh, L = Math.min(18, w / 3, h / 3);
-    g.strokeStyle = 'rgba(122,230,255,0.9)'; g.beginPath();
-    for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.moveTo(cx + sx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + sy * L); }
-    g.stroke();
-    const t = d.es.toUpperCase() + ' ' + Math.round(d.score * 100) + '%';
-    g.fillStyle = 'rgba(3,14,32,0.75)'; g.fillRect(x, y - 20, g.measureText(t).width + 12, 19);
-    g.fillStyle = '#9feaff'; g.fillText(t, x + 6, y - 5);
+    const x = ox + d.x * dw, y = oy + d.y * dh, w = d.w * dw, h = d.h * dh;
+    if (tapado(x + w / 2, y + h / 2) || tapado(x + 40 * px, y - 10 * px)) continue;
+    g.lineWidth = Math.max(1, 1.4 * px); g.strokeStyle = 'rgba(157,233,255,0.82)';
+    esquinas(x, y, w, h, Math.min(14 * px, w / 4, h / 4));
+    rotulo(x - 2 * px, y - 4 * px, d.es, Math.round(d.score * 100) + '%', '#3b8fff');
   }
 }
 
@@ -1667,7 +1711,7 @@ window.addEventListener('resize', () => { if (!renderer.xr.isPresenting) ajustar
 let ultimo = 0;
 renderer.setAnimationLoop((ms, frame) => {
   const dt = ultimo ? clamp((ms - ultimo) / 1000, 0.001, 0.1) : 1 / 72;
-  ultimo = ms; app.t += dt;
+  ultimo = ms; app.t += dt; H.reloj.value = app.t;
   app.fps += (1 / dt - app.fps) * 0.05;
   if (app.modo === 'xr' && frame) {
     const ref = renderer.xr.getReferenceSpace();
@@ -1824,5 +1868,5 @@ function iniciarPortada() {
   actualizarPortada();
 }
 
-H.cargarFuentes().then(() => { for (const p of [pSalud, pEnergia, dock]) p.redibujar(); });
+H.cargarFuentes();
 iniciarPortada();

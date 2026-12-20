@@ -13,6 +13,6 @@ SE CARGAN DESDE INTERNET AL USAR LA APP
 - ONNX Runtime Web 1.20 (Microsoft): MIT.
 - vits-web y piper-wasm (Diffusion Studio): MIT. Su parte de fonética usa espeak-ng (GPL-3.0).
 - Voces Piper de huggingface.co/rhasspy/piper-voices: es_MX-ald (Unlicense) y es_ES-davefx (CC0).
-- Fuentes Orbitron y Rajdhani (Google Fonts): SIL Open Font License 1.1.
+- Fuentes Saira, Saira Semi Condensed, Orbitron y Rajdhani (Google Fonts): SIL Open Font License 1.1.
 - YouTube IFrame API (Google) y Radio Browser (radio-browser.info): servicios externos con sus propios términos.
 - API de Claude (Anthropic): se usa con tu propia clave, bajo los términos de Anthropic.

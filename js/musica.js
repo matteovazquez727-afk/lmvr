@@ -1,5 +1,5 @@
 // NEXO · música: YouTube (búsqueda con Claude) y radio por internet (gratis) como respaldo.
-import { estado, guardar, normal } from './util.js?v=7';
+import { estado, guardar, normal } from './util.js?v=8';
 
 const RADIO = ['de1', 'de2', 'fi1', 'nl1', 'at1'];
 
