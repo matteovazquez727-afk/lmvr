@@ -1,15 +1,15 @@
 // NEXO · programa principal: realidad mixta con Jarvis (solo manos)
 import * as THREE from 'three';
-import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=8';
-import { audio } from './audio.js?v=8';
-import { voz } from './voz.js?v=8';
-import { camara } from './camara.js?v=8';
-import { Cuarto } from './cuarto.js?v=8';
-import { Mano } from './manos.js?v=8';
-import { musica } from './musica.js?v=8';
-import * as IA from './ia.js?v=8';
-import * as H from './hud.js?v=8';
-import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=8';
+import { estado, guardar, $, clamp, normal, esperar } from './util.js?v=9';
+import { audio } from './audio.js?v=9';
+import { voz } from './voz.js?v=9';
+import { camara } from './camara.js?v=9';
+import { Cuarto } from './cuarto.js?v=9';
+import { Mano } from './manos.js?v=9';
+import { musica } from './musica.js?v=9';
+import * as IA from './ia.js?v=9';
+import * as H from './hud.js?v=9';
+import { diagnosticar, textoDiagnostico, ICONO } from './diagnostico.js?v=9';
 
 const PARAM = new URLSearchParams(location.search);
 const DEMO = PARAM.has('demo');
@@ -263,9 +263,9 @@ class Ficha {
     const d = new THREE.Vector3();
     if (app.modo === '2d') {
       const { hw, hh } = vista2d(), T = this.tarjeta;
-      const s = escala2d(T, 1.3);
+      const s = Math.min(escala2d(T, 1.3), (hw * 2 * 0.48) / T.ancho); // en ventanas angostas no tapa más de la mitad
       T.grupo.userData.esc2d = s;
-      return d.set(hw - (T.ancho * s) / 2 - 0.02, -hh + (T.alto * s) / 2 + hh * 0.17, -0.9).applyQuaternion(cam.quaternion).add(cam.position);
+      return d.set(hw - (T.ancho * s) / 2 - 0.02, -hh * 0.83 + T.alto * s * (T.altoVisible - 0.5), -0.9).applyQuaternion(cam.quaternion).add(cam.position); // su borde de abajo no se mueve
     }
     const haciaCabeza = _v1.copy(posCabeza).sub(this.ancla);
     const dist = haciaCabeza.length(); haciaCabeza.normalize();
@@ -313,8 +313,8 @@ class Ficha {
     this.punto.position.copy(this.ancla);
     if (ver) {
       let mejor = null, dmin = Infinity;
-      const ax = this.tarjeta.ancho / 2, ay = this.tarjeta.alto / 2;
-      for (const [x, y] of [[-ax, -ay], [ax, -ay], [-ax, ay], [ax, ay], [0, -ay]]) {
+      const ax = this.tarjeta.ancho / 2, ay = this.tarjeta.alto / 2, yb = ay - this.tarjeta.alto * this.tarjeta.altoVisible; // borde de abajo del vidrio
+      for (const [x, y] of [[-ax, yb], [ax, yb], [-ax, ay], [ax, ay], [0, yb]]) {
         const p = g.localToWorld(_v2.set(x, y, 0)); const dd = p.distanceTo(this.ancla);
         if (dd < dmin) { dmin = dd; mejor = p.clone(); }
       }
@@ -604,6 +604,7 @@ function buscarPoke(h, mallas) {
     const p = m.userData.panel;
     const loc = m.worldToLocal(_v1.copy(h.indice));
     if (Math.abs(loc.x) > p.ancho / 2 + 0.02 || Math.abs(loc.y) > p.alto / 2 + 0.02) continue;
+    if (loc.y < p.alto / 2 - p.alto * p.altoVisible - 0.02) continue; // la parte sin vidrio no se toca
     if (loc.z < -0.04 || loc.z > 0.1) continue;
     if (!mejor || Math.abs(loc.z) < Math.abs(mejor.z)) mejor = { panel: p, malla: m, z: loc.z, x: loc.x, y: loc.y, boton: p.botonEnLocal(loc.x, loc.y) };
   }
@@ -833,7 +834,7 @@ scene.add(pSeg.grupo); pSeg.visible = false;
 
 function iniciarSeguimiento(caja, D, f) {
   if (!seg.worker) {
-    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=8', import.meta.url)); } catch (e) { return; }
+    try { seg.worker = new Worker(new URL('../workers/seguidor.js?v=9', import.meta.url)); } catch (e) { return; }
     seg.worker.onmessage = alSeguidor;
     seg.worker.onerror = () => { seg.ocupado = false; };
   }
@@ -1213,6 +1214,7 @@ function actualizarRig(dt) {
     const yMus = yLado - pEnergia.alto / 2 - 0.022 - pMusica.alto / 2;
     pMusica.grupo.position.set(Math.sin(A) * R * 0.98, yMus, -Math.cos(A) * R * 0.98); pMusica.grupo.rotation.set(0, -A, 0); pMusica.grupo.scale.setScalar(1);
     pSub.grupo.position.set(0, -0.36, -0.95); pSub.grupo.rotation.set(0.32, 0, 0); pSub.grupo.scale.setScalar(1);
+    pSub.ajustarAncho(0.82);
     pResp.grupo.position.set(0, 0.17, -0.95); pResp.grupo.rotation.set(-0.1, 0, 0); pResp.grupo.scale.setScalar(1);
     pArranque.grupo.position.set(0, 0.02, -1.15); pArranque.grupo.rotation.set(0, 0, 0); pArranque.grupo.scale.setScalar(1);
   } else {
@@ -1223,10 +1225,22 @@ function actualizarRig(dt) {
     pSalud.grupo.position.set(-hw + anchoL / 2 + m, hh - altoL / 2 - m, -0.9); pSalud.grupo.rotation.set(0, 0, 0); pSalud.grupo.scale.setScalar(sl);
     pEnergia.grupo.position.set(hw - anchoL / 2 - m, hh - altoL / 2 - m, -0.9); pEnergia.grupo.rotation.set(0, 0, 0); pEnergia.grupo.scale.setScalar(sl);
     pMusica.grupo.position.set(hw - (pMusica.ancho * sm) / 2 - m, hh - altoL - m * 1.6 - (pMusica.alto * sm) / 2, -0.9); pMusica.grupo.rotation.set(0, 0, 0); pMusica.grupo.scale.setScalar(sm);
+    // el escenario libre: con una ficha abierta a la derecha, el subtítulo y la respuesta se centran a su izquierda
+    const fa = fichas.find((f) => !f.minimizada && f.tarjeta.visible && f.tarjeta.grupo.userData.esc2d);
+    const izqLibre = -hw + m, derLibre = fa ? hw - fa.tarjeta.ancho * fa.tarjeta.grupo.userData.esc2d - 0.02 - m : hw - m;
+    const cxLibre = (izqLibre + derLibre) / 2, anchoLibre = derLibre - izqLibre;
     const ss = escala2d(pSub, 1.4);
-    pSub.grupo.position.set(0, -hh * 0.78 + (pSub.alto * ss) / 2, -0.9); pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss); // arriba de la barra de botones
-    const sr = escala2d(pResp, 1.35);
-    pResp.grupo.position.set(0, hh * 0.22, -0.9); pResp.grupo.rotation.set(0, 0, 0); pResp.grupo.scale.setScalar(sr);
+    pSub.grupo.position.set(cxLibre, -hh * 0.78 + (pSub.alto * ss) / 2, -0.9); pSub.grupo.rotation.set(0, 0, 0); pSub.grupo.scale.setScalar(ss); // arriba de la barra de botones
+    pSub.ajustarAncho(Math.min(0.82, anchoLibre / (pSub.ancho * ss)));
+    const sr = Math.min(escala2d(pResp, 1.35), anchoLibre / pResp.ancho), medioR = (pResp.ancho * sr) / 2;
+    let techo = hh - m; // la respuesta no se mete bajo Armadura, Energía o Música si le quedan encima
+    for (const q of [pSalud, pEnergia, pMusica]) {
+      if (!q.visible) continue;
+      const qx = q.grupo.position.x, qm = (q.ancho * q.grupo.scale.x) / 2;
+      if (qx + qm > cxLibre - medioR && qx - qm < cxLibre + medioR) techo = Math.min(techo, q.grupo.position.y - (q.alto * q.grupo.scale.y) / 2 - m);
+    }
+    const yResp = Math.min(hh * 0.22, techo - (pResp.alto * sr) / 2);
+    pResp.grupo.position.set(cxLibre, yResp, -0.9); pResp.grupo.rotation.set(0, 0, 0); pResp.grupo.scale.setScalar(sr);
     const sa = escala2d(pArranque, 1.3);
     pArranque.grupo.position.set(0, 0, -0.9); pArranque.grupo.rotation.set(0, 0, 0); pArranque.grupo.scale.setScalar(sa);
   }
@@ -1662,7 +1676,8 @@ function dibujarCapa2d() {
   const rotulo = (x, yBase, titulo, detalle, col) => {
     g.font = F(500, 13); const wt = g.measureText(titulo).width;
     g.font = F(400, 11); const wd = detalle ? g.measureText(detalle).width : 0;
-    const h = 21 * px, w = 18 * px + wt + (detalle ? 7 * px + wd : 0) + 16 * px, y = yBase - h;
+    const h = 21 * px, w = 18 * px + wt + (detalle ? 7 * px + wd : 0) + 16 * px, y = Math.max(6 * px, yBase - h);
+    x = Math.max(6 * px, Math.min(x, g.canvas.width - w - 6 * px)); // si el objeto se sale de la ventana, el rótulo no
     const gr = g.createLinearGradient(x, 0, x + w, 0);
     gr.addColorStop(0, 'rgba(1,8,20,0.66)'); gr.addColorStop(0.75, 'rgba(1,8,20,0.48)'); gr.addColorStop(1, 'rgba(1,8,20,0)');
     g.fillStyle = gr; g.beginPath(); g.roundRect(x, y, w, h, h / 2); g.fill();
@@ -1711,7 +1726,7 @@ window.addEventListener('resize', () => { if (!renderer.xr.isPresenting) ajustar
 let ultimo = 0;
 renderer.setAnimationLoop((ms, frame) => {
   const dt = ultimo ? clamp((ms - ultimo) / 1000, 0.001, 0.1) : 1 / 72;
-  ultimo = ms; app.t += dt; H.reloj.value = app.t;
+  ultimo = ms; app.t += dt; H.reloj.value = app.t; H.cuadro.n++;
   app.fps += (1 / dt - app.fps) * 0.05;
   if (app.modo === 'xr' && frame) {
     const ref = renderer.xr.getReferenceSpace();

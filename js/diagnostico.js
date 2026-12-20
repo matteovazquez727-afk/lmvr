@@ -1,9 +1,9 @@
 // NEXO · diagnóstico: prueba cada paso (clave, saldo, modelos, foto, búsqueda web, YouTube, radio y voz)
 // y muestra el mensaje exacto de cada falla, para saber qué arreglar sin adivinar.
-import { estado } from './util.js?v=8';
-import { MODELOS_IA, errorDe } from './ia.js?v=8';
-import { musica } from './musica.js?v=8';
-import { voz } from './voz.js?v=8';
+import { estado } from './util.js?v=9';
+import { MODELOS_IA, errorDe } from './ia.js?v=9';
+import { musica } from './musica.js?v=9';
+import { voz } from './voz.js?v=9';
 
 const API = 'https://api.anthropic.com/v1/';
 const YT_PRUEBA = 'fJ9rUzIMcZQ'; // Queen · Bohemian Rhapsody (video oficial), por si la búsqueda no da uno

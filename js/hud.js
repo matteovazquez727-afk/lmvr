@@ -29,14 +29,15 @@ export async function cargarFuentes() {
 
 // ---------- material de luz ----------
 export const reloj = { value: 0 }; // la app lo avanza cada cuadro
+export const cuadro = { n: 0 }; // la app los cuenta: así la aparición no depende de cuántos cuadros por segundo haya
 const VERT = 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const FRAG_PANEL = `
-uniform sampler2D map; uniform float uTiempo; uniform float uAparicion; uniform float uOpacidad; uniform float uLineas;
+uniform sampler2D map; uniform float uTiempo; uniform float uAparicion; uniform float uOpacidad; uniform float uLineas; uniform float uVisible;
 varying vec2 vUv;
 void main() {
   float y = 1.0 - vUv.y;
-  float frente = uAparicion * 1.08;
-  if (y > frente) discard;
+  float frente = uAparicion * 1.08 * uVisible;
+  if (y > frente || y > uVisible) discard;
   vec4 t = texture2D(map, vUv);
   float lum = max(t.r, max(t.g, t.b));
   float vidrio = 1.0 - smoothstep(0.05, 0.25, lum);          // solo el vidrio lleva interferencia; el texto queda limpio
@@ -44,6 +45,7 @@ void main() {
   float banda = vidrio * exp(-pow((fract(uTiempo * 0.09) * 1.6 - 0.3 - y) / 0.035, 2.0));
   vec3 luz = t.rgb * lineas + vec3(0.25, 0.55, 0.85) * banda * 0.1;
   float borde = (1.0 - smoothstep(0.0, 0.03, frente - y)) * (1.0 - step(1.0, uAparicion));
+  if (t.a < 0.002 && borde < 0.002) discard; // donde no hay nada no tapa lo de atrás
   vec3 rgb = luz * t.a + vec3(0.62, 0.92, 1.0) * borde * 0.9;
   float alfa = t.a * (1.0 - 0.35 * smoothstep(0.5, 0.92, lum)); // lo brillante es luz: casi no tapa
   gl_FragColor = vec4(rgb, alfa) * uOpacidad;
@@ -69,6 +71,12 @@ const MEZCLA = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blen
 const sinRayo = () => {};
 
 // ---------- dibujo ----------
+let _lienzoVidrio = null;
+function lienzoVidrio(w, h) { // uno compartido: se usa y se suelta en el mismo redibujo
+  if (!_lienzoVidrio) _lienzoVidrio = document.createElement('canvas');
+  if (_lienzoVidrio.width !== w || _lienzoVidrio.height !== h) { _lienzoVidrio.width = w; _lienzoVidrio.height = h; }
+  return _lienzoVidrio;
+}
 function cortado(g, x, y, w, h, c) { // vidrio con la esquina superior izquierda cortada (firma de NEXO)
   g.beginPath(); g.moveTo(x + c, y); g.lineTo(x + w, y); g.lineTo(x + w, y + h); g.lineTo(x, y + h); g.lineTo(x, y + c); g.closePath();
 }
@@ -124,12 +132,15 @@ export class Panel {
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.NoColorSpace; this.tex.anisotropy = 8; // los colores del canvas pasan tal cual
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: this.tex }, uTiempo: reloj, uAparicion: { value: 1 }, uOpacidad: { value: 1 }, uLineas: { value: ((1000 * alto) / vista / 2.6) * Math.PI * 2 } },
+      uniforms: { map: { value: this.tex }, uTiempo: reloj, uAparicion: { value: 1 }, uOpacidad: { value: 1 }, uVisible: { value: 1 }, uLineas: { value: ((1000 * alto) / vista / 2.6) * Math.PI * 2 } },
       vertexShader: VERT, fragmentShader: FRAG_PANEL, transparent: true, depthWrite: solido, depthTest: true, side: THREE.DoubleSide, ...MEZCLA,
     }); // los paneles grandes tapan lo que queda detrás (etiquetas, rayos); las etiquetas y subtítulos no
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(ancho, alto), this.mat);
     this.mesh.renderOrder = orden;
     this.mesh.userData.panel = this;
+    this._f = 1; this._fObj = 1; this._tf = 0; // fracción del alto que se ve (desde arriba): la actual y a la que va
+    const rayo = this.mesh.raycast.bind(this.mesh);
+    this.mesh.raycast = (r, out) => { const n = out.length; rayo(r, out); if (this._f < 1) for (let i = out.length - 1; i >= n; i--) if (out[i].uv && out[i].uv.y < 1 - this._f) out.splice(i, 1); };
     this.grupo = new THREE.Group(); this.grupo.add(this.mesh);
     if (profundidad) {
       const aw = ancho * 1.035 + 0.008, ah = alto * 1.035 + 0.008;
@@ -140,16 +151,27 @@ export class Panel {
       this.grupo.add(this.aura);
       this._ajustarAura();
     }
-    // aparece «imprimiéndose» cada vez que vuelve a verse
-    this._ult = -1e9; this._desde = 0;
-    this.mesh.onBeforeRender = () => {
-      const ahora = performance.now();
-      if (ahora - this._ult > 250) this._desde = ahora;
-      this._ult = ahora;
+    // aparece «imprimiéndose» cada vez que vuelve a verse: solo si dejó de dibujarse más de un cuadro
+    // y más de 250 ms (con pocos cuadros por segundo no se reinicia sin fin, y un parpadeo no la repite)
+    this._ult = -1e9; this._n = -1e9; this._desde = 0;
+    const aparecer = () => {
+      const ahora = performance.now(), n = cuadro.n;
+      if (n !== this._n) {
+        if (n - this._n > 1 && ahora - this._ult > 250) { this._desde = ahora; if (this._f !== this._fObj) this._ponerF(this._fObj); }
+        else if (this._f !== this._fObj) { // cambia de alto con suavidad (crece hacia abajo como si se desplegara)
+          const k = 1 - Math.exp(-Math.min(0.1, (ahora - this._tf) / 1000) * 14);
+          let f = this._f + (this._fObj - this._f) * k;
+          if (Math.abs(f - this._fObj) < 0.002) f = this._fObj;
+          this._ponerF(f);
+        }
+        this._n = n; this._ult = ahora; this._tf = ahora;
+      }
       const k = Math.min(1, (ahora - this._desde) / 340), e = 1 - (1 - k) ** 3;
       this.mat.uniforms.uAparicion.value = e;
       if (this.aura) this.aura.material.uniforms.uAparicion.value = e;
     };
+    this.mesh.onBeforeRender = aparecer;
+    if (this.aura) this.aura.onBeforeRender = aparecer; // el marco se dibuja antes que el vidrio: así no va un cuadro atrás
     this.botones = []; this.hover = null; this.activos = new Set();
     this.interactivo = interactivo;
     this.alClic = null;
@@ -157,10 +179,17 @@ export class Panel {
   }
   _ajustarAura() {
     if (!this.aura) return;
-    const [aw, ah] = this.aura.userData.tam;
-    if (enPantalla) { this.aura.scale.set((this.ancho + 0.004) / aw, (this.alto + 0.004) / ah, 1); this.aura.position.z = -0.0005; }
-    else { this.aura.scale.set(1, 1, 1); this.aura.position.z = -0.009; }
+    const [aw, ah] = this.aura.userData.tam, hv = this.alto * this._f;
+    // en el visor flota 9 mm detrás y un poco más grande; en pantalla va pegado al borde del vidrio
+    const w = enPantalla ? this.ancho + 0.004 : aw, h = enPantalla ? hv + 0.004 : hv * 1.035 + 0.008;
+    this.aura.scale.set(w / aw, h / ah, 1);
+    this.aura.position.set(0, (this.alto - hv) / 2, enPantalla ? -0.0005 : -0.009);
+    this.aura.material.uniforms.uTam.value.set(w, h);
   }
+  // los paneles que se miden muestran solo el vidrio que ocupa su contenido
+  get altoVisible() { return this._f; }
+  set altoVisible(f) { this._fObj = Math.min(1, Math.max(0.15, f)); }
+  _ponerF(f) { this._f = f; this.mat.uniforms.uVisible.value = f; this._ajustarAura(); }
   get visible() { return this.grupo.visible; }
   set visible(v) { this.grupo.visible = v; }
   set opacidad(v) { this.mat.uniforms.uOpacidad.value = v; if (this.aura) this.aura.material.uniforms.uOpacidad.value = v; }
@@ -216,6 +245,13 @@ export class Panel {
   }
 
   // ---- piezas ----
+  // el vidrio debajo de lo ya dibujado (para paneles que se miden mientras se escriben)
+  vidrioDetras(g, h, o = {}) {
+    const c = lienzoVidrio(this.W, this.H), v = c.getContext('2d');
+    v.setTransform(1, 0, 0, 1, 0, 0); v.clearRect(0, 0, this.W, this.H);
+    this.vidrio(v, 0, 0, this.W, h, o);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-over'; g.drawImage(c, 0, 0); g.restore();
+  }
   vidrio(g, x, y, w, h, o = {}) {
     const u = this.k, c = (o.corte ?? 4) * u;
     cortado(g, x, y, w, h, c);
@@ -314,8 +350,8 @@ export class Tarjeta extends Panel {
     const f = this.ficha, d = f.datos || {}, W = this.W, H = this.H, u = this.k;
     const err = f.estado === 'error', cargando = f.estado === 'escaneando' || f.estado === 'cargando';
     const consultando = f.vista === 'pregunta' && f.pregunta?.estado === 'cargando';
-    const M = 8 * u;
-    this.vidrio(g, 0, 0, W, H, { acento: err ? COL.rojo : null });
+    const M = 8 * u, hb = 10 * u;
+    const yBmax = H - M - hb, limite = yBmax - 5 * u; // con la tarjeta a todo lo alto
     // encabezado: quién y qué, y el estado a la derecha
     const yH = M + 6 * u;
     const wN = this.txt(g, f.nombreIA || 'Jarvis', M, yH, { tam: 7, peso: 600, color: err ? COL.rojo : COL.luz, esp: 0.04 });
@@ -339,20 +375,18 @@ export class Tarjeta extends Panel {
     } else this.txt(g, f.sinCamara ? 'Sin cámara' : 'Sin imagen', xd + lado / 2, yd + alto / 2 + 2 * u, { tam: 7, peso: 400, color: COL.tenue, alinear: 'center' });
     this.esquinas(g, xd - 1.4 * u, yd - 1.4 * u, lado + 2.8 * u, alto + 2.8 * u, { largo: 6, color: err ? COL.rojo : COL.luz, grosor: 0.5 });
     if (cargando) { const ys = yd + ((this.t * 0.7) % 1) * alto; const gr = g.createLinearGradient(0, ys - 6 * u, 0, ys); gr.addColorStop(0, 'rgba(157,233,255,0)'); gr.addColorStop(1, 'rgba(157,233,255,0.5)'); g.fillStyle = gr; g.fillRect(xd, Math.max(yd, ys - 6 * u), lado, Math.min(6 * u, ys - yd)); g.fillStyle = 'rgba(200,245,255,0.85)'; g.fillRect(xd, ys, lado, Math.max(1.2, 0.3 * u)); }
-    let yl = yd + alto + 9.5 * u;
-    const lectura = (a, b, col) => { if (yl > H - M - 16 * u) return; this.lectura(g, a, b, xd, yl, lado, { color: col }); yl += 9 * u; };
+    let yl = yd + alto + 9.5 * u, finDer = yd + alto + 1.4 * u;
+    const lectura = (a, b, col) => { if (yl > H - M - 16 * u) return; this.lectura(g, a, b, xd, yl, lado, { color: col }); finDer = yl + 2.3 * u; yl += 9 * u; };
     if (f.etiquetaLocal) lectura('Detector', f.etiquetaLocal + (f.scoreLocal ? '  ' + Math.round(f.scoreLocal * 100) + '%' : ''));
     if (f.etiquetaCuarto) lectura('Habitación', f.etiquetaCuarto);
     if (f.dist) lectura('Distancia', f.dist.toFixed(2) + ' m');
     lectura('Modelo 3D', d.modelo ? 'Listo' : d.modeloPendiente || cargando ? 'Construyendo' : f.estado === 'listo' ? 'Sin modelo' : '—', d.modelo ? COL.verde : COL.ambar);
 
-    // columna izquierda
-    const yB = H - M - 10 * u; // arriba de los botones
-    const limite = yB - 5 * u;
-    let y = yH + 21 * u;
+    // columna izquierda (finIzq: dónde termina lo escrito)
+    let y = yH + 21 * u, finIzq = y;
     if (err) {
       this.txt(g, d.nombre || f.etiquetaLocal || 'Sin análisis', xIzq, y, { tam: 13, peso: 500, max: anchoIzq });
-      this.parrafo(g, f.error || 'Algo falló.', xIzq, y + 13 * u, anchoIzq, { tam: 8.2, color: '#ffc2c9', maxLineas: 6 });
+      finIzq = this.parrafo(g, f.error || 'Algo falló.', xIzq, y + 13 * u, anchoIzq, { tam: 8.2, color: '#ffc2c9', maxLineas: 6 }) - 8.2 * u * 1.34 + 2.4 * u;
     } else if (!d.nombre && cargando) {
       this.txt(g, f.etiquetaLocal || 'Escaneando', xIzq, y, { tam: 14, peso: 500, brillo: 'rgba(110,205,255,0.45)', max: anchoIzq });
       this.txt(g, f.etiquetaLocal ? 'El detector lo reconoció; Claude lo está confirmando.' : 'Leyendo la imagen…', xIzq, y + 11 * u, { tam: 7.6, color: COL.tenue, max: anchoIzq });
@@ -361,15 +395,16 @@ export class Tarjeta extends Panel {
       const gr = g.createLinearGradient(xIzq + p * (anchoIzq - wb), 0, xIzq + p * (anchoIzq - wb) + wb, 0);
       gr.addColorStop(0, 'rgba(157,233,255,0)'); gr.addColorStop(0.5, 'rgba(200,245,255,0.95)'); gr.addColorStop(1, 'rgba(157,233,255,0)');
       g.fillStyle = gr; g.fillRect(xIzq + p * (anchoIzq - wb), yb - 0.3 * u, wb, Math.max(1.6, 0.9 * u));
+      finIzq = yb + 2 * u;
     } else if (f.vista === 'pregunta' && f.pregunta) {
       this.txt(g, d.nombre || '', xIzq, y - 4 * u, { tam: 7.4, color: COL.tenue, max: anchoIzq });
       this.txt(g, f.pregunta.titulo, xIzq, y + 8 * u, { tam: 11, peso: 500, color: COL.luz, max: anchoIzq });
       const r = consultando && !f.pregunta.respuesta ? 'Consultando…' : (f.pregunta.respuesta || '');
       const caben = Math.max(2, Math.floor((limite - (y + 20 * u)) / (8.4 * u * 1.34)));
-      this.parrafo(g, r, xIzq, y + 20 * u, anchoIzq, { tam: 8.4, maxLineas: caben });
+      finIzq = this.parrafo(g, r, xIzq, y + 20 * u, anchoIzq, { tam: 8.4, maxLineas: caben }) - 8.4 * u * 1.34 + 2.4 * u;
     } else {
       const nombre = this.lineas(g, d.nombre || '—', anchoIzq, { tam: 14, peso: 500 }).slice(0, 2);
-      for (const l of nombre) { this.txt(g, l, xIzq, y, { tam: 14, peso: 500, brillo: 'rgba(110,205,255,0.42)' }); y += 15 * u; }
+      for (const l of nombre) { this.txt(g, l, xIzq, y, { tam: 14, peso: 500, brillo: 'rgba(110,205,255,0.42)' }); finIzq = y + 3.5 * u; y += 15 * u; }
       // tipo y medidas, separados por una línea fina
       if (d.tipo || d.medidas) {
         y += 0.5 * u;
@@ -377,29 +412,39 @@ export class Tarjeta extends Panel {
         if (d.tipo) x += this.txt(g, d.tipo, x, y, { tam: 7.6, peso: 500, color: COL.luz, max: anchoIzq * 0.5 });
         if (d.tipo && d.medidas) { g.fillStyle = COL.tenue2; g.fillRect(x + 2.6 * u, y - 5.6 * u, Math.max(1, 0.28 * u), 6.4 * u); x += 5.2 * u; }
         if (d.medidas) this.txt(g, d.medidas, x, y, { tam: 7.6, peso: 400, color: COL.tenue, max: xIzq + anchoIzq - x, num: true });
-        y += 11.5 * u;
+        finIzq = y + 2 * u; y += 11.5 * u;
       } else y += 4 * u;
-      for (const dato of (d.datos || []).slice(0, 4)) {
-        if (y > limite - 4 * u) break;
-        g.fillStyle = COL.luz; g.fillRect(xIzq, y - 3.2 * u, 1.4 * u, Math.max(1.2, 0.36 * u));
-        const caben = Math.max(1, Math.min(2, Math.floor((limite - y) / (8.2 * u * 1.3)) + 1));
-        y = this.parrafo(g, dato, xIzq + 4.4 * u, y, anchoIzq - 4.4 * u, { tam: 8.2, color: 'rgba(238,251,255,0.92)', maxLineas: caben, interlinea: 1.3 }) + 2.6 * u;
-      }
-      const nota = (etq, txt, col) => {
+      // notas (precaución, dato curioso) después de los datos; si no cabe todo, los datos ceden lugar
+      const sep = 4.4 * u, notas = [];
+      if (d.cuidado) notas.push(['Precaución', d.cuidado, COL.rojo]);
+      if (d.curioso) notas.push(['Dato curioso', d.curioso, COL.ambar]);
+      const bloques = notas.map(([etq, txt, col]) => {
         const ls = this.lineas(g, txt, anchoIzq - 5 * u, { tam: 7.8 }).slice(0, 2);
-        const alto = 7.4 * u + ls.length * 7.8 * u * 1.28;
-        if (y - 3 * u + alto > limite) return;
-        y += 1.6 * u;
-        g.fillStyle = conAlfa(col, 0.9); g.fillRect(xIzq, y - 5.8 * u, Math.max(1.4, 0.45 * u), alto);
-        this.txt(g, etq, xIzq + 4 * u, y, { tam: 6.4, peso: 600, color: col, esp: 0.03 });
-        let ly = y + 8.4 * u; for (const l of ls) { this.txt(g, l, xIzq + 4 * u, ly, { tam: 7.8, color: 'rgba(238,251,255,0.9)' }); ly += 7.8 * u * 1.28; }
-        y += alto + 2 * u;
-      };
-      if (d.cuidado) nota('Precaución', d.cuidado, COL.rojo);
-      if (d.curioso) nota('Dato curioso', d.curioso, COL.ambar);
+        return { etq, col, ls, alto: 7.4 * u + ls.length * 7.8 * u * 1.28 };
+      });
+      let altoNotas = bloques.reduce((a, b) => a + b.alto + sep, 0);
+      // si no dejan sitio ni para un dato de dos líneas, se quita la última (la precaución va primero y se queda)
+      while (bloques.length && limite - altoNotas < y + 2 * 8.2 * u * 1.3) { const b = bloques.pop(); altoNotas -= b.alto + sep; }
+      const limDatos = limite - altoNotas;
+      for (const dato of (d.datos || []).slice(0, 4)) {
+        if (y > limDatos - 4 * u) break;
+        g.fillStyle = COL.luz; g.fillRect(xIzq, y - 3.2 * u, 1.4 * u, Math.max(1.2, 0.36 * u));
+        const caben = Math.max(1, Math.min(2, Math.floor((limDatos - y) / (8.2 * u * 1.3)) + 1));
+        y = this.parrafo(g, dato, xIzq + 4.4 * u, y, anchoIzq - 4.4 * u, { tam: 8.2, color: 'rgba(238,251,255,0.92)', maxLineas: caben, interlinea: 1.3 });
+        finIzq = y - 8.2 * u * 1.3 + 2.3 * u; y += 2.6 * u;
+      }
+      let yn = finIzq + sep * 1.3;
+      for (const b of bloques) {
+        g.fillStyle = conAlfa(b.col, 0.9); g.fillRect(xIzq, yn, Math.max(1.4, 0.45 * u), b.alto);
+        const base = yn + 5.8 * u;
+        this.txt(g, b.etq, xIzq + 4 * u, base, { tam: 6.4, peso: 600, color: b.col, esp: 0.03 });
+        let ly = base + 8.4 * u; for (const l of b.ls) { this.txt(g, l, xIzq + 4 * u, ly, { tam: 7.8, color: 'rgba(238,251,255,0.9)' }); ly += 7.8 * u * 1.28; }
+        finIzq = yn + b.alto; yn += b.alto + sep;
+      }
     }
-    // botones
-    const hb = 10 * u, bs = [['ficha', 'Ficha'], ['funciona', 'Cómo funciona'], ['materiales', 'Materiales'], ['mas', 'Más datos'], ['modelo', 'Modelo 3D', 'cubo']];
+    // botones justo debajo de lo escrito: la tarjeta mide lo que mide su contenido
+    const yB = Math.min(yBmax, Math.max(finIzq, finDer) + 6.5 * u);
+    const bs = [['ficha', 'Ficha'], ['funciona', 'Cómo funciona'], ['materiales', 'Materiales'], ['mas', 'Más datos'], ['modelo', 'Modelo 3D', 'cubo']];
     let xb = M;
     for (const [id, et, ic] of bs) {
       const w = this.anchoBoton(g, et, { icono: ic, relleno: 4.6 });
@@ -407,6 +452,9 @@ export class Tarjeta extends Panel {
       xb += w + 2.8 * u;
     }
     this.boton(g, 'cerrar', W - M - hb, yB, hb, hb, '', { icono: 'x', redondo: true, tamIcono: 3.6 });
+    const hv = Math.min(H, yB + hb + M);
+    this.altoVisible = hv / H;
+    this.vidrioDetras(g, hv, { acento: err ? COL.rojo : null });
   }
 }
 
@@ -545,14 +593,16 @@ export class PanelEnergia extends Panel {
 
 // ---------- subtítulos (franja que se desvanece a los lados) ----------
 export class Subtitulo extends Panel {
-  constructor() { super(0.56, 0.064, 2000, { interactivo: false, orden: 14, vista: 0.95, profundidad: false }); this.quien = ''; this.texto = ''; }
+  constructor() { super(0.56, 0.064, 2000, { interactivo: false, orden: 14, vista: 0.95, profundidad: false }); this.quien = ''; this.texto = ''; this.fraccion = 0.82; }
   poner(quien, t) { this.quien = quien; this.texto = t; this.redibujar(); }
+  // qué parte del ancho puede ocupar el texto (en pantalla se angosta cuando hay una ficha abierta al lado)
+  ajustarAncho(f) { if (Math.abs(f - this.fraccion) > 0.01) { this.fraccion = f; if (this.texto) this.redibujar(); } }
   pintar(g) {
     if (!this.texto) return;
     const W = this.W, H = this.H, u = this.k;
     const nombre = this.quien === 'tu' ? 'Usted' : this.quien === 'sistema' ? 'Sistema' : this.quien;
     const wNom = this.medir(g, nombre, { tam: 6.6, peso: 600, esp: 0.06 });
-    const maxW = Math.min(W * 0.82, 360 * u);
+    const maxW = Math.max(90 * u, Math.min(W * this.fraccion - wNom - 66 * u, 360 * u));
     const ls = this.lineas(g, this.texto, maxW, { tam: 9.4 }).slice(-2);
     const anchoTxt = Math.max(...ls.map((l) => this.medir(g, l, { tam: 9.4 })));
     const total = wNom + 6 * u + anchoTxt;
@@ -735,15 +785,21 @@ export class PanelRespuesta extends Panel {
   constructor() { super(0.36, 0.13, 1400, { orden: 13, vista: 0.95 }); this.pregunta = ''; this.respuesta = ''; this.cargando = false; this.nombre = 'Jarvis'; this.t = 0; }
   pintar(g) {
     const W = this.W, H = this.H, u = this.k, M = 8 * u;
-    this.vidrio(g, 0, 0, W, H, {});
-    const yH = M + 6 * u;
+    const yH = M + 6 * u, y1 = yH + 15 * u;
+    const pregunta = '«' + this.pregunta + '»', texto = this.cargando && !this.respuesta ? 'Pensando' + '.'.repeat(1 + (Math.floor(this.t * 3) % 3)) : this.respuesta;
+    // primero se mide: el vidrio llega hasta donde llega el texto
+    const nP = Math.min(2, this.lineas(g, pregunta, W - M * 2 - 14 * u, { tam: 7.8 }).length);
+    const yR = y1 + nP * 7.8 * u * 1.34 + 3 * u;
+    const caben = Math.max(2, Math.floor((H - M - yR) / (9 * u * 1.34)) + 1);
+    const nR = Math.min(caben, Math.max(1, this.lineas(g, texto, W - M * 2, { tam: 9 }).length));
+    const hv = Math.min(H, yR + (nR - 1) * 9 * u * 1.34 + 3 * u + M);
+    this.altoVisible = hv / H;
+    this.vidrio(g, 0, 0, W, hv, {});
     const wN = this.txt(g, this.nombre, M, yH, { tam: 7, peso: 600, color: COL.luz, esp: 0.04 });
     this.txt(g, 'Respuesta', M + wN + 2.4 * u, yH, { tam: 7, color: COL.tenue });
     this.divisor(g, M, yH + 4.2 * u, W - 2 * M - 14 * u);
-    let y = yH + 15 * u;
-    y = this.parrafo(g, '«' + this.pregunta + '»', M, y, W - M * 2 - 14 * u, { tam: 7.8, color: COL.tenue, maxLineas: 2 });
-    const caben = Math.max(2, Math.floor((H - M - y) / (9 * u * 1.34)));
-    this.parrafo(g, this.cargando && !this.respuesta ? 'Pensando' + '.'.repeat(1 + (Math.floor(this.t * 3) % 3)) : this.respuesta, M, y + 3 * u, W - M * 2, { tam: 9, maxLineas: caben });
+    this.parrafo(g, pregunta, M, y1, W - M * 2 - 14 * u, { tam: 7.8, color: COL.tenue, maxLineas: 2 });
+    this.parrafo(g, texto, M, yR, W - M * 2, { tam: 9, maxLineas: caben });
     const hb = 9.4 * u;
     this.boton(g, 'cerrar', W - M - hb, M - 1 * u, hb, hb, '', { icono: 'x', redondo: true, tamIcono: 3.4 });
   }
